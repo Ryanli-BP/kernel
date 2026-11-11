@@ -1,0 +1,13 @@
+# Build output (recreated by `make`)
+build/
+
+# Downloaded dependencies (re-download with git clone, lesson 4)
+limine/
+limine-protocol/
+
+# Not part of the kernel
+experiments/
+lessons/
+
+# Windows metadata added when copying files through Explorer
+*:Zone.Identifier
