@@ -1,8 +1,10 @@
 # Build the kernel and boot it.
 #
 #   make          build build/kernel.iso
-#   make run      boot it in QEMU (BIOS), with the QEMU monitor in this terminal
+#   make run      boot it in QEMU (BIOS); serial output + monitor in this terminal
 #   make run-uefi same, but with UEFI firmware
+#   make debug    boot paused, waiting for GDB (terminal 1)
+#   make gdb      connect GDB to it (terminal 2)
 #   make clean    delete build/
 #
 # Each rule is "target: prerequisites", then the recipe (TAB-indented).
@@ -19,7 +21,11 @@ CXXFLAGS := --target=x86_64-unknown-none-elf -ffreestanding -nostdlibinc \
 
 LDFLAGS  := -T linker.ld -nostdlib -static
 
-QEMU     := qemu-system-x86_64 -M q35 -m 256M -monitor stdio
+# -serial mon:stdio: the serial port (COM1) AND the QEMU monitor share this
+# terminal (lesson 9). You see serial output by default.
+#   Ctrl-A then C   switch between serial output and the (qemu) monitor
+#   Ctrl-A then X   quit QEMU
+QEMU     := qemu-system-x86_64 -M q35 -m 256M -serial mon:stdio
 
 # The Limine files that go on the CD (lesson 4's "Yes" rows).
 LIMINE_FILES := limine/limine-bios-cd.bin limine/limine-bios.sys limine/limine-uefi-cd.bin
@@ -28,12 +34,23 @@ all: build/kernel.iso
 
 # --- Compile and link (lesson 5) ---
 
-build/main.o: kernel/main.cpp kernel/limine.h
-	mkdir -p build
-	$(CXX) $(CXXFLAGS) -c kernel/main.cpp -o build/main.o
+# Every .cpp in kernel/ (lesson 10). Adding a new file needs no Makefile change.
+SRCS := $(wildcard kernel/*.cpp)
+OBJS := $(patsubst kernel/%.cpp,build/%.o,$(SRCS))
 
-build/kernel.elf: build/main.o linker.ld
-	$(LD) $(LDFLAGS) build/main.o -o build/kernel.elf
+# A "pattern rule": one rule for all of them. % matches the name, so
+# build/serial.o is made from kernel/serial.cpp.  $< = the .cpp, $@ = the .o.
+# -MMD -MP: the compiler also writes build/NAME.d, listing every header that
+# file #includes; the -include line below feeds those back to make, so
+# editing any header rebuilds exactly the files that use it.
+build/%.o: kernel/%.cpp Makefile
+	mkdir -p build
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+-include $(OBJS:.o=.d)
+
+build/kernel.elf: $(OBJS) linker.ld
+	$(LD) $(LDFLAGS) $(OBJS) -o build/kernel.elf
 
 # --- Pack the ISO (lesson 6) ---
 
@@ -57,7 +74,17 @@ run: build/kernel.iso
 run-uefi: build/kernel.iso
 	$(QEMU) -bios /usr/share/ovmf/OVMF.fd -cdrom build/kernel.iso
 
+# --- Debug (lesson 8): run these in two terminals ---
+
+# Terminal 1. -s: GDB server on localhost:1234.  -S: start with the CPU paused.
+debug: build/kernel.iso
+	$(QEMU) -cdrom build/kernel.iso -s -S
+
+# Terminal 2. Load the kernel's symbols and connect to QEMU.
+gdb:
+	gdb -q build/kernel.elf -ex "target remote localhost:1234"
+
 clean:
 	rm -rf build
 
-.PHONY: all run run-uefi clean
+.PHONY: all run run-uefi debug gdb clean
