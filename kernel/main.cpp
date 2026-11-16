@@ -13,22 +13,15 @@ extern "C" void kmain() {
     }
 
     serial::init();
-    print_dec(0);
-    serial::write("\n");
-    print_dec(7);
-    serial::write("\n");
-    print_dec(1234);
-    serial::write("\n");
-    print_dec(18446744073709551615ull);
-    serial::write("\n");
-    print_hex(0);
-    serial::write("\n");
-    print_hex(255);
-    serial::write("\n");
-    print_hex(limine_base_revision[0]);
-    serial::write("\n");
-    print_hex(reinterpret_cast<uint64_t>(&kmain));
-    serial::write("\n");
+    kprintf("hello %s!\n", "kprintf");
+    kprintf("%d %d %d\n", 0, 42, -42);
+    kprintf("%u %x\n", 255u, 255u);
+    kprintf("%ld\n", -9223372036854775807L - 1);
+    kprintf("%lu\n", 18446744073709551615ul);
+    kprintf("%lx\n", limine_base_revision[0]);
+    kprintf("kmain is at %p\n", &kmain);
+    kprintf("%c%c%c\n", 'a', 'b', 'c');
+    kprintf("100%%\n");
 
     const char* msg = "hello from my kernel\n";
     serial::write(msg);
