@@ -5,6 +5,60 @@
 __attribute__((used))
 volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(3);
 
+__attribute__((used))
+volatile limine_memmap_request memmap_request = {
+    .id = LIMINE_MEMMAP_REQUEST_ID,
+    .revision = 0,
+    .response = nullptr
+};
+
+namespace {
+    const char* typeName(uint64_t num) {
+        switch(num) {
+            case 0:
+                return "LIMINE_MEMMAP_USABLE";
+            case 1:
+                return "LIMINE_MEMMAP_RESERVED";
+            case 2:
+                return "LIMINE_MEMMAP_ACPI_RECLAIMABLE";
+            case 3:
+                return "LIMINE_MEMMAP_ACPI_NVS";
+            case 4:
+                return "LIMINE_MEMMAP_BAD_MEMORY";
+            case 5:
+                return "LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE";
+            case 6:
+                return "LIMINE_MEMMAP_EXECUTABLE_AND_MODULES";
+            case 7:
+                return "LIMINE_MEMMAP_FRAMEBUFFER";
+            case 8:
+                return "LIMINE_MEMMAP_RESERVED_MAPPED";
+            default:
+                return "INVALID_TYPE";
+        }
+    }
+
+    void print_memmap() {
+        limine_memmap_response* response = memmap_request.response;
+        if (!response) {
+            kprintf("response not available");
+            return;
+        }
+        
+        uint64_t totalLength{};
+        for (int i{}; i < response->entry_count; ++i) {
+            limine_memmap_entry* entry = response->entries[i];
+            
+            if (entry->type == LIMINE_MEMMAP_USABLE) {
+                totalLength += entry->length;
+            }
+
+            kprintf("%lx  %lu KiB  %s\n", entry->base, entry->length / 1024, typeName(entry->type));
+        }
+        kprintf("Total length: %luMiB\n", totalLength / (1024 * 1024));
+    }
+}
+
 extern "C" void kmain() {
     if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision)) {
         while (true) {
@@ -13,21 +67,8 @@ extern "C" void kmain() {
     }
 
     serial::init();
-    kprintf("hello %s!\n", "kprintf");
-    kprintf("%d %d %d\n", 0, 42, -42);
-    kprintf("%u %x\n", 255u, 255u);
-    kprintf("%ld\n", -9223372036854775807L - 1);
-    kprintf("%lu\n", 18446744073709551615ul);
-    kprintf("%lx\n", limine_base_revision[0]);
-    kprintf("kmain is at %p\n", &kmain);
-    kprintf("%c%c%c\n", 'a', 'b', 'c');
-    kprintf("100%%\n");
 
-    const char* msg = "hello from my kernel\n";
-    serial::write(msg);
-
-    const char* msg2 = "this is the 2nd message\n";
-    serial::write(msg2);
+    print_memmap();
 
     while (true) {
         asm volatile("hlt");
