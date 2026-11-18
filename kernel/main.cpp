@@ -1,6 +1,7 @@
 #include "limine.h"
 #include "serial.h"
 #include "print.h"
+#include "panic.h"
 
 __attribute__((used))
 volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(3);
@@ -41,8 +42,7 @@ namespace {
     void print_memmap() {
         limine_memmap_response* response = memmap_request.response;
         if (!response) {
-            kprintf("response not available");
-            return;
+            panic("response not available");
         }
         
         uint64_t totalLength{};
@@ -60,13 +60,11 @@ namespace {
 }
 
 extern "C" void kmain() {
-    if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision)) {
-        while (true) {
-            asm volatile("hlt");
-        }     
-    }
-
     serial::init();
+
+    if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision)) {
+        panic("base revision not supported");    
+    }
 
     print_memmap();
 

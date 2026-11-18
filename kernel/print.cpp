@@ -43,10 +43,7 @@ void print_hex(uint64_t value) {
     print_unsigned(value, 16);
 }
 
-void kprintf(const char* fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-
+void vkprintf(const char* fmt, va_list args) {
     for (int i{}; fmt[i] != '\0'; ++i) {
         if (fmt[i] != '%') {
             serial::putc(fmt[i]);
@@ -116,6 +113,11 @@ void kprintf(const char* fmt, ...) {
             }
         }
     }
+}
 
+void kprintf(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    vkprintf(fmt, args);
     va_end(args);
 }
