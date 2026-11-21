@@ -74,6 +74,11 @@ run: build/kernel.iso
 run-uefi: build/kernel.iso
 	$(QEMU) -bios /usr/share/ovmf/OVMF.fd -cdrom build/kernel.iso
 
+# Lesson 15: log every interrupt/exception and CPU reset to build/qemu.log.
+# -no-reboot: on a triple fault, QEMU exits instead of restarting the machine.
+run-log: build/kernel.iso
+	$(QEMU) -cdrom build/kernel.iso -no-reboot -d int,cpu_reset -D build/qemu.log
+
 # --- Debug (lesson 8): run these in two terminals ---
 
 # Terminal 1. -s: GDB server on localhost:1234.  -S: start with the CPU paused.
@@ -87,4 +92,4 @@ gdb:
 clean:
 	rm -rf build
 
-.PHONY: all run run-uefi debug gdb clean
+.PHONY: all run run-uefi run-log debug gdb clean

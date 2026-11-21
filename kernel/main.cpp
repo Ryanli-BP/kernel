@@ -2,6 +2,7 @@
 #include "serial.h"
 #include "print.h"
 #include "panic.h"
+#include "idt.h"
 
 __attribute__((used))
 volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(3);
@@ -61,6 +62,7 @@ namespace {
 
 extern "C" void kmain() {
     serial::init();
+    idt::init();
 
     if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision)) {
         panic("base revision not supported");    
