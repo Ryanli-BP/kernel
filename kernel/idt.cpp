@@ -2,6 +2,7 @@
 #include "idt.h"
 #include "print.h"
 #include "panic.h"
+#include "gdt.h"
 
 namespace {
     struct __attribute__((packed)) Idtr {
@@ -29,13 +30,12 @@ namespace {
         uint64_t ss;      // frame + 32
     };
 
-    constexpr uint16_t KERNEL_CODE = 0x28;
     IdtEntry table[256];
 
     void set_gate(uint8_t vector, uint64_t handler) {
         IdtEntry& entry = table[vector];
         
-        entry.selector = KERNEL_CODE;
+        entry.selector = gdt::KERNEL_CODE;
         entry.type_attr = 0x8E;
         entry.offset_low = handler & 0xffff;
         entry.offset_mid = (handler >> 16) & 0xffff;
