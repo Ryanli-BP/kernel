@@ -32,10 +32,11 @@ namespace {
 
     IdtEntry table[256];
 
-    void set_gate(uint8_t vector, uint64_t handler) {
+    void set_gate(uint8_t vector, uint64_t handler, uint8_t ist = 0) {
         IdtEntry& entry = table[vector];
         
         entry.selector = gdt::KERNEL_CODE;
+        entry.ist = ist;
         entry.type_attr = 0x8E;
         entry.offset_low = handler & 0xffff;
         entry.offset_mid = (handler >> 16) & 0xffff;
@@ -49,12 +50,17 @@ namespace {
     __attribute__((interrupt)) void breakpoint(InterruptFrame* frame) {
         kprintf("breakpoint at %p\n", reinterpret_cast<void*>(frame->rip));
     }
+    __attribute__((interrupt)) void double_fault(InterruptFrame* frame, uint64_t error_code) {
+        panic("double fault at %p (error code %lu)",
+            reinterpret_cast<void*>(frame->rip), error_code);
+    }
 
 }
 
 void idt::init() {
     set_gate(0, reinterpret_cast<uint64_t>(&divide_error));
     set_gate(3, reinterpret_cast<uint64_t>(&breakpoint));
+    set_gate(8, reinterpret_cast<uint64_t>(&double_fault), gdt::DOUBLE_FAULT_IST);
 
     Idtr idtr = {sizeof(table) - 1, reinterpret_cast<uint64_t>(&table)};
     asm volatile("lidt %0" : : "m"(idtr));

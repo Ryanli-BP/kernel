@@ -71,7 +71,6 @@ extern "C" void kmain() {
     }
 
     print_memmap();
-    asm volatile("int3");
 
     while (true) {
         asm volatile("hlt");
