@@ -3,6 +3,7 @@
 #include "print.h"
 #include "panic.h"
 #include "gdt.h"
+#include "cpu.h"
 
 namespace {
     struct __attribute__((packed)) Idtr {
@@ -45,15 +46,28 @@ namespace {
     }
 
     __attribute__((interrupt)) void divide_error(InterruptFrame* frame) {
-        panic("divide error at %p", reinterpret_cast<void*>(frame->rip));
+        panic("divide error at %lx", frame->rip);
     }
     __attribute__((interrupt)) void breakpoint(InterruptFrame* frame) {
-        kprintf("breakpoint at %p\n", reinterpret_cast<void*>(frame->rip));
+        kprintf("breakpoint at %lx\n", frame->rip);
     }
     __attribute__((interrupt)) void double_fault(InterruptFrame* frame, uint64_t error_code) {
-        panic("double fault at %p (error code %lu)",
-            reinterpret_cast<void*>(frame->rip), error_code);
+        panic("double fault at %lx (error code %lu)", frame->rip, error_code);
     }
+    __attribute__((interrupt)) void invalid_opcode(InterruptFrame* frame) {
+        panic("invalid opcode at %lx", frame->rip);
+    }
+    __attribute__((interrupt)) void general_protection(InterruptFrame* frame, uint64_t error_code) {
+        panic("general protection fault at %lx (error code %lx)", frame->rip, error_code);
+    }
+    __attribute__((interrupt)) void page_fault(InterruptFrame* frame, uint64_t error_code) {
+        uint64_t address = read_cr2();
+        const char* write = error_code & 0x2 ? "write" : "read";   // bit 1
+        const char* present = error_code & 0x1 ? "not allowed" : "page not present";  // bit 0
+
+        panic("page fault at %lx: %s of %lx, %s", frame->rip, write, address, present);
+    }
+
 
 }
 
@@ -61,6 +75,9 @@ void idt::init() {
     set_gate(0, reinterpret_cast<uint64_t>(&divide_error));
     set_gate(3, reinterpret_cast<uint64_t>(&breakpoint));
     set_gate(8, reinterpret_cast<uint64_t>(&double_fault), gdt::DOUBLE_FAULT_IST);
+    set_gate(6, reinterpret_cast<uint64_t>(&invalid_opcode));
+    set_gate(13, reinterpret_cast<uint64_t>(&general_protection));
+    set_gate(14, reinterpret_cast<uint64_t>(&page_fault));
 
     Idtr idtr = {sizeof(table) - 1, reinterpret_cast<uint64_t>(&table)};
     asm volatile("lidt %0" : : "m"(idtr));

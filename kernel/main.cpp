@@ -71,6 +71,8 @@ extern "C" void kmain() {
     }
 
     print_memmap();
+    volatile int* p = reinterpret_cast<volatile int*>(&kmain);
+    *p = 1;
 
     while (true) {
         asm volatile("hlt");
