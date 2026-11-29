@@ -6,6 +6,10 @@ inline void cli() {
     asm volatile("cli");
 }
 
+inline void sti() {
+    asm volatile("sti");
+}
+
 [[noreturn]] inline void halt() {
     cli();
     while (true) {

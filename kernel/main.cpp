@@ -4,6 +4,9 @@
 #include "panic.h"
 #include "idt.h"
 #include "gdt.h"
+#include "pic.h"
+#include "timer.h"
+#include "cpu.h"
 
 __attribute__((used))
 volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(3);
@@ -65,14 +68,21 @@ extern "C" void kmain() {
     serial::init();
     gdt::init();
     idt::init();
+    pic::init();
+    timer::init();
 
     if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision)) {
         panic("base revision not supported");    
     }
 
     print_memmap();
-    volatile int* p = reinterpret_cast<volatile int*>(&kmain);
-    *p = 1;
+
+    // Interrupts on: from here the timer ticks HZ times a second.
+    sti();
+    while (timer::ticks() < timer::HZ) {
+        asm volatile("hlt");    // sleep until the next tick
+    }
+    kprintf("timer: 1 second passed (%lu ticks)\n", timer::ticks());
 
     while (true) {
         asm volatile("hlt");

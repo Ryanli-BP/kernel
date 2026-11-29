@@ -23,27 +23,7 @@ namespace {
     };
     static_assert(sizeof(IdtEntry) == 16);
 
-    struct InterruptFrame {
-        uint64_t rip;     // frame + 0
-        uint64_t cs;      // frame + 8
-        uint64_t rflags;  // frame + 16
-        uint64_t rsp;     // frame + 24
-        uint64_t ss;      // frame + 32
-    };
-
     IdtEntry table[256];
-
-    void set_gate(uint8_t vector, uint64_t handler, uint8_t ist = 0) {
-        IdtEntry& entry = table[vector];
-        
-        entry.selector = gdt::KERNEL_CODE;
-        entry.ist = ist;
-        entry.type_attr = 0x8E;
-        entry.offset_low = handler & 0xffff;
-        entry.offset_mid = (handler >> 16) & 0xffff;
-        entry.offset_high = handler >> 32; 
-
-    }
 
     __attribute__((interrupt)) void divide_error(InterruptFrame* frame) {
         panic("divide error at %lx", frame->rip);
@@ -67,7 +47,17 @@ namespace {
 
         panic("page fault at %lx: %s of %lx, %s", frame->rip, write, address, present);
     }
+}
 
+void idt::set_gate(uint8_t vector, uint64_t handler, uint8_t ist) {
+    IdtEntry& entry = table[vector];
+    
+    entry.selector = gdt::KERNEL_CODE;
+    entry.ist = ist;
+    entry.type_attr = 0x8E;
+    entry.offset_low = handler & 0xffff;
+    entry.offset_mid = (handler >> 16) & 0xffff;
+    entry.offset_high = handler >> 32; 
 
 }
 
