@@ -5,11 +5,11 @@
 
 namespace {
     // The PIT's input clock, fixed on every PC.
-    constexpr uint32_t PIT_FREQUENCY = 1193182;
+    constexpr uint32_t PIT_FREQUENCY{1193182};
 
     // volatile: changed by the interrupt handler, so code reading it in a
     // loop must re-read memory every time.
-    volatile uint64_t tick_count = 0;
+    volatile uint64_t tick_count{};
 
     __attribute__((interrupt)) void timer_interrupt(InterruptFrame*) {
         tick_count = tick_count + 1;
@@ -19,7 +19,7 @@ namespace {
 
 void timer::init() {
     // The PIT counts down from `divisor` at PIT_FREQUENCY and fires at zero.
-    uint16_t divisor = PIT_FREQUENCY / HZ;
+    uint16_t divisor{PIT_FREQUENCY / HZ};
     outb(0x43, 0x36);                 // channel 0, low byte then high byte, repeat
     outb(0x40, divisor & 0xff);
     outb(0x40, divisor >> 8);

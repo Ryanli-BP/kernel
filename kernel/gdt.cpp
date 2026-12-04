@@ -22,7 +22,7 @@ namespace {
     Tss tss;
     alignas(16) uint8_t double_fault_stack[16384];
 
-    uint64_t table[5] = {
+    uint64_t table[5]{
         0,                    // entry 0: must be zero
         0x00209b0000000000,   // entry 1 (selector 0x08): kernel code
         0x0000930000000000,   // entry 2 (selector 0x10): kernel data
@@ -31,8 +31,8 @@ namespace {
 }
 
 void gdt::init() {
-    uint64_t base = reinterpret_cast<uint64_t>(&tss);
-    uint64_t limit = sizeof(Tss) - 1;
+    uint64_t base{reinterpret_cast<uint64_t>(&tss)};
+    uint64_t limit{sizeof(Tss) - 1};
     tss.ist[DOUBLE_FAULT_IST - 1] = reinterpret_cast<uint64_t>(double_fault_stack) + sizeof(double_fault_stack);
     tss.iopb_offset = sizeof(Tss);
 
@@ -43,7 +43,7 @@ void gdt::init() {
             | (((base >> 24) & 0xff) << 56);
     table[4] = base >> 32;
 
-    Gdtr gdtr = {sizeof(table) - 1, reinterpret_cast<uint64_t>(&table)};
+    Gdtr gdtr{sizeof(table) - 1, reinterpret_cast<uint64_t>(&table)};
     asm volatile("lgdt %0" : : "m"(gdtr));
     asm volatile("ltr %0" : : "r"(TSS));
 

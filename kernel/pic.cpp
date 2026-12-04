@@ -3,9 +3,9 @@
 
 namespace {
     // Master PIC: lines 0-7. Slave PIC: lines 8-15.
-    constexpr uint16_t MASTER_COMMAND = 0x20, MASTER_DATA = 0x21;
-    constexpr uint16_t SLAVE_COMMAND = 0xA0, SLAVE_DATA = 0xA1;
-    constexpr uint8_t EOI = 0x20;
+    constexpr uint16_t MASTER_COMMAND{0x20}, MASTER_DATA{0x21};
+    constexpr uint16_t SLAVE_COMMAND{0xA0}, SLAVE_DATA{0xA1};
+    constexpr uint8_t EOI{0x20};
 
     // Old PICs need a moment between commands; writing to unused port 0x80
     // takes about a microsecond.
@@ -31,8 +31,8 @@ void pic::init() {
 }
 
 void pic::unmask(uint8_t irq) {
-    uint16_t port = irq < 8 ? MASTER_DATA : SLAVE_DATA;
-    uint8_t bit = irq % 8;
+    uint16_t port{irq < 8 ? MASTER_DATA : SLAVE_DATA};
+    uint8_t bit{static_cast<uint8_t>(irq % 8)};
     outb(port, inb(port) & ~(1 << bit));
 }
 

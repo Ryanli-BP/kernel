@@ -4,15 +4,15 @@
 #include "serial.h"
 
 void print_unsigned(uint64_t value, unsigned base) {
-    const char* digits = "0123456789abcdef";
+    const char* digits{"0123456789abcdef"};
     char buf[20];
     int index{};
 
     do {
-        int digit = value % base;
+        int digit{static_cast<int>(value % base)};
         value /= base;
 
-        char c = digits[digit]; 
+        char c{digits[digit]}; 
         buf[index++] = c;
     }
     while (value != 0);
@@ -28,7 +28,7 @@ void print_signed(int64_t value) {
         return;
     }
 
-    uint64_t ul = - static_cast<uint64_t>(value);
+    uint64_t ul{- static_cast<uint64_t>(value)};
     serial::putc('-');
     print_dec(ul);
 }
@@ -54,10 +54,10 @@ void vkprintf(const char* fmt, va_list args) {
                 break;  // '%' was the last character: stop, don't step past the end
             }
 
-            bool isLong{};
+            bool is_long{};
             if (fmt[i] == 'l') {
                 ++i;
-                isLong = true;
+                is_long = true;
                 if (fmt[i] == '\0') {
                     break;  // "%l" at the very end
                 }
@@ -65,7 +65,7 @@ void vkprintf(const char* fmt, va_list args) {
 
             switch (fmt[i]) {
                 case 'd':
-                    if (isLong) {
+                    if (is_long) {
                         print_signed(va_arg(args, long));
                     } else {
                         print_signed(va_arg(args, int));
@@ -73,7 +73,7 @@ void vkprintf(const char* fmt, va_list args) {
                     break;
 
                 case 'u':
-                    if (isLong) {
+                    if (is_long) {
                         print_dec(va_arg(args, unsigned long));
                     } else {
                         print_dec(va_arg(args, unsigned int));
@@ -81,7 +81,7 @@ void vkprintf(const char* fmt, va_list args) {
                     break;
                      
                 case 'x':
-                    if (isLong) {
+                    if (is_long) {
                         print_hex(va_arg(args, unsigned long));
                     } else {
                         print_hex(va_arg(args, unsigned int));
@@ -105,7 +105,7 @@ void vkprintf(const char* fmt, va_list args) {
                 default:
                     // Unsupported letter: print it as written so the mistake is visible.
                     serial::putc('%');
-                    if (isLong) {
+                    if (is_long) {
                         serial::putc('l');
                     }
                     serial::putc(fmt[i]);

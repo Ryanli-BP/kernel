@@ -41,16 +41,16 @@ namespace {
         panic("general protection fault at %lx (error code %lx)", frame->rip, error_code);
     }
     __attribute__((interrupt)) void page_fault(InterruptFrame* frame, uint64_t error_code) {
-        uint64_t address = read_cr2();
-        const char* write = error_code & 0x2 ? "write" : "read";   // bit 1
-        const char* present = error_code & 0x1 ? "not allowed" : "page not present";  // bit 0
+        uint64_t address{read_cr2()};
+        const char* write{error_code & 0x2 ? "write" : "read"};   // bit 1
+        const char* present{error_code & 0x1 ? "not allowed" : "page not present"};  // bit 0
 
         panic("page fault at %lx: %s of %lx, %s", frame->rip, write, address, present);
     }
 }
 
 void idt::set_gate(uint8_t vector, uint64_t handler, uint8_t ist) {
-    IdtEntry& entry = table[vector];
+    IdtEntry& entry{table[vector]};
     
     entry.selector = gdt::KERNEL_CODE;
     entry.ist = ist;
@@ -69,6 +69,6 @@ void idt::init() {
     set_gate(13, reinterpret_cast<uint64_t>(&general_protection));
     set_gate(14, reinterpret_cast<uint64_t>(&page_fault));
 
-    Idtr idtr = {sizeof(table) - 1, reinterpret_cast<uint64_t>(&table)};
+    Idtr idtr{sizeof(table) - 1, reinterpret_cast<uint64_t>(&table)};
     asm volatile("lidt %0" : : "m"(idtr));
 }
