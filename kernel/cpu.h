@@ -22,3 +22,9 @@ inline uint64_t read_cr2() {
     asm volatile("mov %%cr2, %0" : "=r"(value));
     return value;
 }
+
+inline uint64_t read_cr3() {
+    uint64_t value;
+    asm volatile("mov %%cr3, %0" : "=r"(value));
+    return value;
+}

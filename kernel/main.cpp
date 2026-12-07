@@ -8,6 +8,7 @@
 #include "timer.h"
 #include "cpu.h"
 #include "frames.h"
+#include "paging.h"
 
 __attribute__((used))
 volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(3);
@@ -96,23 +97,14 @@ extern "C" void kmain() {
     kprintf("free frames: %lu (%lu MiB)\n", frames::free_count(),
             frames::free_count() * frames::SIZE / (1024 * 1024));
 
-    uint64_t a{frames::alloc()};
-    uint64_t b{frames::alloc()};
-    kprintf("alloc: %lx %lx\n", a, b);
+    paging::init(hhdm);
 
-    uint64_t* p{reinterpret_cast<uint64_t*>(a + hhdm)};   // frame a, through the HHDM
-    *p = 0x1234;
-    kprintf("wrote %lx into frame a\n", *p);
+    static int some_global{};
+    paging::dump(reinterpret_cast<uint64_t>(&kmain));        // code   (.text)
+    paging::dump(reinterpret_cast<uint64_t>("hi"));          // rodata (.rodata)
+    paging::dump(reinterpret_cast<uint64_t>(&some_global));  // data   (.bss)
 
-    frames::free(a);
-    kprintf("alloc again: %lx\n", frames::alloc());
-
-    // Interrupts on: from here the timer ticks HZ times a second.
     sti();
-    while (timer::ticks() < timer::HZ) {
-        asm volatile("hlt");    // sleep until the next tick
-    }
-    kprintf("timer: 1 second passed (%lu ticks)\n", timer::ticks());
 
     while (true) {
         asm volatile("hlt");
