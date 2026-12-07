@@ -1,18 +1,19 @@
 #include "paging.h"
 #include "cpu.h"
 #include "print.h"
+#include "panic.h"
+#include "frames.h"
+
+using namespace paging;
 
 namespace {
     uint64_t hhdm{};
-
-    constexpr uint64_t PRESENT{1ull};
-    constexpr uint64_t WRITABLE{1ull << 1};
-    constexpr uint64_t USER{1ull << 2};
-    constexpr uint64_t ACCESSED{1ull << 5};
-    constexpr uint64_t DIRTY{1ull << 6};
-    constexpr uint64_t HUGE{1ull << 7};
-    constexpr uint64_t NX{1ull << 63};
     constexpr uint64_t ADDR_MASK{0x000ffffffffff000};
+
+    // The low bits of an address that are the offset inside a page of each size.
+    constexpr uint64_t OFFSET_4KIB{(1ull << 12) - 1};
+    constexpr uint64_t OFFSET_2MIB{(1ull << 21) - 1};
+    constexpr uint64_t OFFSET_1GIB{(1ull << 30) - 1};
 
     uint64_t* phys_to_virt(uint64_t physical) {
         return reinterpret_cast<uint64_t*>(physical + hhdm);
@@ -43,6 +44,23 @@ namespace {
             default: return "????";
         }
     }
+
+    uint64_t* next_table(uint64_t& entry) {
+        if (entry & PRESENT) {
+            if (entry & HUGE) {
+                panic("entry is HUGE: cannot map");
+            }
+        }
+        else {
+            uint64_t frame = frames::alloc();
+            for (uint64_t i{}; i < 512; ++i) {
+                phys_to_virt(frame)[i] = 0;
+            }
+            entry = frame | PRESENT | WRITABLE;
+        }
+
+        return phys_to_virt(entry & ADDR_MASK);
+    }
 }
 
 void paging::init(uint64_t hhdm_offset) {
@@ -58,10 +76,10 @@ uint64_t paging::translate(uint64_t virt) {
         if (entry & PRESENT) {
             if (entry & HUGE) {
                 if (level == 3) {
-                    return (entry & ADDR_MASK) + (virt & ((1ull << 30) - 1));
+                    return (entry & ADDR_MASK) + (virt & OFFSET_1GIB);
                 }
                 if (level == 2) {
-                    return (entry & ADDR_MASK) + (virt & ((1ull << 21) - 1));
+                    return (entry & ADDR_MASK) + (virt & OFFSET_2MIB);
                 }
             }
             table = (entry & ADDR_MASK);
@@ -71,7 +89,7 @@ uint64_t paging::translate(uint64_t virt) {
         }
     }
 
-    return table + (virt & ((1ull << 12) - 1));
+    return table + (virt & OFFSET_4KIB);
 }
 
 // Same walk as translate(), step for step, printing each level on the way.
@@ -91,12 +109,12 @@ void paging::dump(uint64_t virt) {
         if (entry & PRESENT) {
             if (entry & HUGE) {
                 if (level == 3) {
-                    uint64_t phys = (entry & ADDR_MASK) + (virt & ((1ull << 30) - 1));
+                    uint64_t phys = (entry & ADDR_MASK) + (virt & OFFSET_1GIB);
                     kprintf("  -> 1 GiB page, phys %lx\n", phys);
                     return;
                 }
                 if (level == 2) {
-                    uint64_t phys = (entry & ADDR_MASK) + (virt & ((1ull << 21) - 1));
+                    uint64_t phys = (entry & ADDR_MASK) + (virt & OFFSET_2MIB);
                     kprintf("  -> 2 MiB page, phys %lx\n", phys);
                     return;
                 }
@@ -109,6 +127,45 @@ void paging::dump(uint64_t virt) {
         }
     }
 
-    uint64_t phys = table + (virt & ((1ull << 12) - 1));
+    uint64_t phys = table + (virt & OFFSET_4KIB);
     kprintf("  -> 4 KiB page, phys %lx\n", phys);
+}
+
+void paging::map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
+    uint64_t* table = phys_to_virt(read_cr3() & ADDR_MASK);
+
+    for (int level{4}; level >= 2; --level) {
+        table = next_table(table[index(virt, level)]);
+    }
+
+    table = &table[index(virt, 1)];
+    if (*table & PRESENT) {
+        panic("page already mapped");
+    }
+
+    *table = phys | PRESENT | flags;
+}
+
+uint64_t paging::unmap_page(uint64_t virt) {
+    uint64_t table = read_cr3() & ADDR_MASK;
+
+    for (int level{4}; level >= 2; --level) {
+        uint64_t entry = phys_to_virt(table)[index(virt, level)];
+
+        if (entry & PRESENT) {
+            table = (entry & ADDR_MASK);
+        }
+        else {
+            panic("page already unmapped");
+        }
+    }
+
+    uint64_t* entry = &phys_to_virt(table)[index(virt, 1)];
+    if (!(*entry & PRESENT)) {
+        panic("page does not exist: cannot unmap");
+    }
+    uint64_t phys = *entry;
+    *entry = 0;
+    invlpg(virt);
+    return phys & ADDR_MASK;
 }
