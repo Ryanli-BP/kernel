@@ -1,0 +1,8 @@
+#pragma once
+#include <stdint.h>
+
+// Checks from the lessons. Each prints [PASS]/[FAIL] lines over serial.
+namespace tests {
+    void map_unmap(uint64_t hhdm);       // lesson 23: map_page / unmap_page
+    void address_spaces(uint64_t hhdm);  // lesson 24: own PML4s, switching CR3
+}

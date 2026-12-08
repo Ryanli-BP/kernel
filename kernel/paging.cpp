@@ -23,6 +23,12 @@ namespace {
         return (virt >> (12 + 9 * (level - 1))) & 0x1ff;
     }
 
+    void zero_frame(uint64_t frame) {
+        for (uint64_t i{}; i < 512; ++i) {
+            phys_to_virt(frame)[i] = 0;
+        }
+    }
+
     // Prints one letter per flag that is set, '-' where it isn't, e.g. "P W - A D - NX".
     void print_flags(uint64_t entry) {
         kprintf("%c %c %c %c %c %c %s",
@@ -53,9 +59,7 @@ namespace {
         }
         else {
             uint64_t frame = frames::alloc();
-            for (uint64_t i{}; i < 512; ++i) {
-                phys_to_virt(frame)[i] = 0;
-            }
+            zero_frame(frame);
             entry = frame | PRESENT | WRITABLE;
         }
 
@@ -67,8 +71,8 @@ void paging::init(uint64_t hhdm_offset) {
     hhdm = hhdm_offset;
 }
 
-uint64_t paging::translate(uint64_t virt) {
-    uint64_t table = read_cr3() & ADDR_MASK;
+uint64_t paging::translate(uint64_t pml4, uint64_t virt) {
+    uint64_t table = pml4;
 
     for (int level{4}; level >= 1; --level) {
         uint64_t entry = phys_to_virt(table)[index(virt, level)];
@@ -95,7 +99,7 @@ uint64_t paging::translate(uint64_t virt) {
 // Same walk as translate(), step for step, printing each level on the way.
 void paging::dump(uint64_t virt) {
     kprintf("walk %lx\n", virt);
-    uint64_t table = read_cr3() & ADDR_MASK;
+    uint64_t table = current();
     kprintf("  CR3 table at %lx\n", table);
 
     for (int level{4}; level >= 1; --level) {
@@ -111,7 +115,7 @@ void paging::dump(uint64_t virt) {
                 if (level == 3) {
                     uint64_t phys = (entry & ADDR_MASK) + (virt & OFFSET_1GIB);
                     kprintf("  -> 1 GiB page, phys %lx\n", phys);
-                    return;
+                    return; 
                 }
                 if (level == 2) {
                     uint64_t phys = (entry & ADDR_MASK) + (virt & OFFSET_2MIB);
@@ -131,8 +135,8 @@ void paging::dump(uint64_t virt) {
     kprintf("  -> 4 KiB page, phys %lx\n", phys);
 }
 
-void paging::map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
-    uint64_t* table = phys_to_virt(read_cr3() & ADDR_MASK);
+void paging::map_page(uint64_t pml4, uint64_t virt, uint64_t phys, uint64_t flags) {
+    uint64_t* table = phys_to_virt(pml4);
 
     for (int level{4}; level >= 2; --level) {
         table = next_table(table[index(virt, level)]);
@@ -146,8 +150,8 @@ void paging::map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
     *table = phys | PRESENT | flags;
 }
 
-uint64_t paging::unmap_page(uint64_t virt) {
-    uint64_t table = read_cr3() & ADDR_MASK;
+uint64_t paging::unmap_page(uint64_t pml4, uint64_t virt) {
+    uint64_t table = pml4;
 
     for (int level{4}; level >= 2; --level) {
         uint64_t entry = phys_to_virt(table)[index(virt, level)];
@@ -168,4 +172,30 @@ uint64_t paging::unmap_page(uint64_t virt) {
     *entry = 0;
     invlpg(virt);
     return phys & ADDR_MASK;
+}
+
+uint64_t paging::current() {
+    return read_cr3() & ADDR_MASK;
+}
+
+void paging::prepare_kernel_half() {
+    uint64_t* table = phys_to_virt(current());
+    for (int entry{256}; entry < 512; ++entry) {
+        next_table(table[entry]);
+    }
+}
+
+uint64_t paging::new_address_space() {
+    uint64_t frame = frames::alloc();
+    zero_frame(frame);
+
+    for (uint64_t entry{256}; entry < 512; ++entry) {
+        phys_to_virt(frame)[entry] = phys_to_virt(current())[entry];
+    }
+
+    return frame;
+}
+
+void paging::switch_to(uint64_t pml4) {
+    write_cr3(pml4);
 }
