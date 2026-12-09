@@ -102,6 +102,7 @@ extern "C" void kmain() {
 
     tests::map_unmap(hhdm);
     tests::address_spaces(hhdm);
+    tests::heap();
 
     sti();
 

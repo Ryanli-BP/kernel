@@ -5,4 +5,5 @@
 namespace tests {
     void map_unmap(uint64_t hhdm);       // lesson 23: map_page / unmap_page
     void address_spaces(uint64_t hhdm);  // lesson 24: own PML4s, switching CR3
+    void heap();                         // lesson 25: heap::alloc/free, new/delete
 }

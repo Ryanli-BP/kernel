@@ -2,6 +2,7 @@
 #include "frames.h"
 #include "paging.h"
 #include "print.h"
+#include "heap.h"
 
 extern "C" void kmain();
 
@@ -122,4 +123,128 @@ void tests::address_spaces(uint64_t hhdm) {
     check_eq("5. read 0x400000 in b", *at(LOW), 0xBBBB);
     paging::switch_to(a);
     check_eq("5. read 0x400000 back in a", *at(LOW), 0xAAAA);
+}
+
+
+namespace {
+    uint64_t addr(void* p) { return reinterpret_cast<uint64_t>(p); }
+
+    // Byte loops go through volatile so clang can't turn them into memset
+    // calls (we have no memset).
+    void fill(void* p, uint64_t n, uint8_t value) {
+        volatile uint8_t* b = static_cast<volatile uint8_t*>(p);
+        for (uint64_t i{}; i < n; ++i) b[i] = static_cast<uint8_t>(value + i);
+    }
+
+    bool holds(void* p, uint64_t n, uint8_t value) {
+        volatile uint8_t* b = static_cast<volatile uint8_t*>(p);
+        for (uint64_t i{}; i < n; ++i)
+            if (b[i] != static_cast<uint8_t>(value + i)) return false;
+        return true;
+    }
+
+    // xorshift64: a tiny deterministic random generator for the stress test.
+    uint64_t rng_state{0x2545f4914f6cdd1d};
+    uint64_t rng() {
+        rng_state ^= rng_state << 13;
+        rng_state ^= rng_state >> 7;
+        rng_state ^= rng_state << 17;
+        return rng_state;
+    }
+
+    struct Point { uint64_t x, y, z; };
+
+    // Stress-test state. Global (so zeroed in .bss): zeroing a local array
+    // makes clang call memset, which the kernel doesn't have yet.
+    constexpr int SLOTS{64};
+    void* slot[SLOTS];
+    uint64_t len[SLOTS];
+    uint8_t pat[SLOTS];
+}
+
+void tests::heap() {
+    kprintf("--- lesson 25: kernel heap ---\n");
+    constexpr uint64_t HEAP_START{0xffffd00000000000};
+
+    // 1. First allocation: non-null, 16-aligned, inside the heap, writable.
+    void* a{heap::alloc(24)};
+    check_eq("1. alloc(24) non-null", a != nullptr, 1);
+    check_eq("1. alloc(24) 16-aligned", addr(a) % 16, 0);
+    check_eq("1. alloc(24) >= HEAP_START", addr(a) >= HEAP_START, 1);
+    fill(a, 24, 0x11);
+    check_eq("1. all 24 bytes writable", holds(a, 24, 0x11), 1);
+
+    // 2. A second block doesn't overlap: at least 16 header + 32 data further.
+    void* b{heap::alloc(24)};
+    check_eq("2. second alloc(24) >= first + 48", addr(b) >= addr(a) + 48, 1);
+    fill(b, 24, 0x22);
+    check_eq("2. first block untouched", holds(a, 24, 0x11), 1);
+
+    // 3. First fit: freeing a and asking again gives a back.
+    heap::free(a);
+    void* a2{heap::alloc(24)};
+    check_eq("3. realloc after free returns same pointer", addr(a2), addr(a));
+    heap::free(a2);
+    heap::free(b);
+
+    // 4. Merging: x and y free side by side make room for 128 bytes at x.
+    void* x{heap::alloc(64)};
+    void* y{heap::alloc(64)};
+    void* z{heap::alloc(64)};
+    heap::free(x);
+    heap::free(y);
+    void* xy{heap::alloc(128)};
+    check_eq("4. alloc(128) reuses merged x+y", addr(xy), addr(x));
+    heap::free(xy);
+    heap::free(z);
+
+    // 5. Growing: 10000 bytes needs 16 + 10000 = 10016 -> 3 new pages
+    //    (the page table covering the heap already exists).
+    uint64_t before{frames::free_count()};
+    void* big{heap::alloc(10000)};
+    check_eq("5. frames used by alloc(10000)", before - frames::free_count(), 3);
+    fill(big, 10000, 0x55);
+    check_eq("5. all 10000 bytes writable", holds(big, 10000, 0x55), 1);
+    heap::free(big);
+
+    // 6. new / delete for a struct and an array.
+    Point* p{new Point{1, 2, 3}};
+    check_eq("6. new Point in heap", addr(p) >= HEAP_START, 1);
+    check_eq("6. new Point fields", p->x + p->y * 10 + p->z * 100, 321);
+    uint64_t* arr{new uint64_t[100]};
+    for (uint64_t i{}; i < 100; ++i) arr[i] = i * i;
+    uint64_t sum{};
+    for (uint64_t i{}; i < 100; ++i) sum += arr[i];
+    check_eq("6. new[] array sum of squares 0..99", sum, 328350);
+    delete p;
+    delete[] arr;
+
+    // 7. Double free panics. Uncomment to see it, then comment it out again.
+    // void* d{heap::alloc(8)};
+    // heap::free(d);
+    // heap::free(d);
+
+    // 8. Stress: random allocs/frees, each block filled with its own pattern.
+    //    Checked on every free and once more at the end.
+    uint64_t bad{};
+    for (int i{}; i < 5000; ++i) {
+        int s{static_cast<int>(rng() % SLOTS)};
+        if (slot[s]) {
+            if (!holds(slot[s], len[s], pat[s])) ++bad;
+            heap::free(slot[s]);
+            slot[s] = nullptr;
+        } else {
+            len[s] = 1 + rng() % 3000;
+            pat[s] = static_cast<uint8_t>(rng());
+            slot[s] = heap::alloc(len[s]);
+            if (addr(slot[s]) % 16 != 0) ++bad;
+            fill(slot[s], len[s], pat[s]);
+        }
+    }
+    for (int s{}; s < SLOTS; ++s) {
+        if (!slot[s]) continue;
+        if (!holds(slot[s], len[s], pat[s])) ++bad;
+        heap::free(slot[s]);
+    }
+    check_eq("8. stress: corrupted or misaligned blocks", bad, 0);
 }
