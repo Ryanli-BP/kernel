@@ -34,9 +34,12 @@ all: build/kernel.iso
 
 # --- Compile and link (lesson 5) ---
 
-# Every .cpp in kernel/ (lesson 10). Adding a new file needs no Makefile change.
-SRCS := $(wildcard kernel/*.cpp)
-OBJS := $(patsubst kernel/%.cpp,build/%.o,$(SRCS))
+# Every .cpp in kernel/ (lesson 10), and every .S (assembly, lesson 26).
+# Adding a new file needs no Makefile change.
+SRCS     := $(wildcard kernel/*.cpp)
+ASM_SRCS := $(wildcard kernel/*.S)
+OBJS     := $(patsubst kernel/%.cpp,build/%.o,$(SRCS)) \
+            $(patsubst kernel/%.S,build/%.asm.o,$(ASM_SRCS))
 
 # A "pattern rule": one rule for all of them. % matches the name, so
 # build/serial.o is made from kernel/serial.cpp.  $< = the .cpp, $@ = the .o.
@@ -46,6 +49,14 @@ OBJS := $(patsubst kernel/%.cpp,build/%.o,$(SRCS))
 build/%.o: kernel/%.cpp Makefile
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+# Assembly files. Capital .S means "run the C preprocessor first", so
+# #include/#define work in them. clang assembles them with its built-in
+# assembler (AT&T syntax, like our inline asm). The object is NAME.asm.o so
+# kernel/foo.S and kernel/foo.cpp could both exist without clashing.
+build/%.asm.o: kernel/%.S Makefile
+	mkdir -p build
+	$(CXX) --target=x86_64-unknown-none-elf -g -MMD -MP -c $< -o $@
 
 -include $(OBJS:.o=.d)
 

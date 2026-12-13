@@ -11,7 +11,7 @@ namespace {
     // loop must re-read memory every time.
     volatile uint64_t tick_count{};
 
-    __attribute__((interrupt)) void timer_interrupt(InterruptFrame*) {
+    void timer_interrupt(InterruptFrame*) {
         tick_count = tick_count + 1;
         pic::end_of_interrupt(0);
     }
@@ -24,7 +24,7 @@ void timer::init() {
     outb(0x40, divisor & 0xff);
     outb(0x40, divisor >> 8);
 
-    idt::set_gate(pic::VECTOR_BASE + 0, reinterpret_cast<uint64_t>(&timer_interrupt));
+    idt::set_handler(pic::VECTOR_BASE + 0, timer_interrupt);
     pic::unmask(0);
 }
 

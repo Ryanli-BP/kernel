@@ -3,6 +3,9 @@
 #include "paging.h"
 #include "print.h"
 #include "heap.h"
+#include "idt.h"
+#include "timer.h"
+#include "cpu.h"
 
 extern "C" void kmain();
 
@@ -247,4 +250,77 @@ void tests::heap() {
         heap::free(slot[s]);
     }
     check_eq("8. stress: corrupted or misaligned blocks", bad, 0);
+}
+
+namespace {
+    // What the test handlers saw, for the checks to read afterwards.
+    volatile uint64_t seen_vector, seen_error, seen_rip;
+
+    void record(InterruptFrame* frame) {
+        seen_vector = frame->vector;
+        seen_error = frame->error_code;
+        seen_rip = frame->rip;
+    }
+
+    void set_rax(InterruptFrame* frame) {
+        frame->rax = 0x99;
+    }
+
+    // "mov %ax, %ds" is 2 bytes long: skip it so execution carries on.
+    void skip_bad_ds(InterruptFrame* frame) {
+        record(frame);
+        frame->rip += 2;
+    }
+}
+
+void tests::interrupts() {
+    kprintf("--- lesson 26: interrupt stubs ---\n");
+
+    // 1. int3 arrives as vector 3, fake error code 0, rip just after int3.
+    idt::Handler old_breakpoint{idt::set_handler(3, record)};
+    uint64_t after_int3;
+    asm volatile("int3\n"
+                 "1: lea 1b(%%rip), %0" : "=r"(after_int3) : : "memory");
+    check_eq("1. vector", seen_vector, 3);
+    check_eq("1. error code", seen_error, 0);
+    check_eq("1. rip is just after int3", seen_rip, after_int3);
+
+    // 2. r8-r15 survive an interrupt.
+    uint64_t regs[8];
+    for (uint64_t i{}; i < 8; ++i) regs[i] = 0x1111111111111111 * (i + 1);
+    asm volatile("mov 0(%0), %%r8\n   mov 8(%0), %%r9\n   mov 16(%0), %%r10\n mov 24(%0), %%r11\n"
+                 "mov 32(%0), %%r12\n mov 40(%0), %%r13\n mov 48(%0), %%r14\n mov 56(%0), %%r15\n"
+                 "int3\n"
+                 "mov %%r8, 0(%0)\n   mov %%r9, 8(%0)\n   mov %%r10, 16(%0)\n mov %%r11, 24(%0)\n"
+                 "mov %%r12, 32(%0)\n mov %%r13, 40(%0)\n mov %%r14, 48(%0)\n mov %%r15, 56(%0)\n"
+                 : : "D"(regs)
+                 : "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "memory");
+    uint64_t changed{};
+    for (uint64_t i{}; i < 8; ++i) {
+        if (regs[i] != 0x1111111111111111 * (i + 1)) ++changed;
+    }
+    check_eq("2. r8-r15 changed by an interrupt", changed, 0);
+
+    // 3. Writing frame->rax changes rax in the interrupted code.
+    idt::set_handler(3, set_rax);
+    uint64_t rax{7};
+    asm volatile("int3" : "+a"(rax) : : "memory");
+    check_eq("3. rax after the handler set frame->rax", rax, 0x99);
+    idt::set_handler(3, old_breakpoint);
+
+    // 4. A real error code: segment 0x1230 is past the end of the GDT, so
+    //    loading it causes a general protection fault with that error code.
+    idt::Handler old_gp{idt::set_handler(13, skip_bad_ds)};
+    asm volatile("mov $0x1230, %%ax\n"
+                 "mov %%ax, %%ds" : : : "rax", "memory");
+    idt::set_handler(13, old_gp);
+    check_eq("4. general protection vector", seen_vector, 13);
+    check_eq("4. general protection error code", seen_error, 0x1230);
+
+    // 5. The timer ticks through the new path.
+    uint64_t start{timer::ticks()};
+    sti();
+    while (timer::ticks() < start + 3) asm volatile("hlt");
+    cli();
+    check_eq("5. timer ticked 3 times", timer::ticks() >= start + 3, 1);
 }

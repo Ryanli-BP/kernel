@@ -23,27 +23,29 @@ namespace {
     };
     static_assert(sizeof(IdtEntry) == 16);
 
+    extern "C" const uint64_t isr_stub_table[48];
+    idt::Handler handlers[256];
     IdtEntry table[256];
 
-    __attribute__((interrupt)) void divide_error(InterruptFrame* frame) {
+    void divide_error(InterruptFrame* frame) {
         panic("divide error at %lx", frame->rip);
     }
-    __attribute__((interrupt)) void breakpoint(InterruptFrame* frame) {
+    void breakpoint(InterruptFrame* frame) {
         kprintf("breakpoint at %lx\n", frame->rip);
     }
-    __attribute__((interrupt)) void double_fault(InterruptFrame* frame, uint64_t error_code) {
-        panic("double fault at %lx (error code %lu)", frame->rip, error_code);
+    void double_fault(InterruptFrame* frame) {
+        panic("double fault at %lx (error code %lu)", frame->rip, frame->error_code);
     }
-    __attribute__((interrupt)) void invalid_opcode(InterruptFrame* frame) {
+    void invalid_opcode(InterruptFrame* frame) {
         panic("invalid opcode at %lx", frame->rip);
     }
-    __attribute__((interrupt)) void general_protection(InterruptFrame* frame, uint64_t error_code) {
-        panic("general protection fault at %lx (error code %lx)", frame->rip, error_code);
+    void general_protection(InterruptFrame* frame) {
+        panic("general protection fault at %lx (error code %lx)", frame->rip, frame->error_code);
     }
-    __attribute__((interrupt)) void page_fault(InterruptFrame* frame, uint64_t error_code) {
+    void page_fault(InterruptFrame* frame) {
         uint64_t address{read_cr2()};
-        const char* write{error_code & 0x2 ? "write" : "read"};   // bit 1
-        const char* present{error_code & 0x1 ? "not allowed" : "page not present"};  // bit 0
+        const char* write{frame->error_code & 0x2 ? "write" : "read"};   // bit 1
+        const char* present{frame->error_code & 0x1 ? "not allowed" : "page not present"};  // bit 0
 
         panic("page fault at %lx: %s of %lx, %s", frame->rip, write, address, present);
     }
@@ -58,16 +60,35 @@ void idt::set_gate(uint8_t vector, uint64_t handler, uint8_t ist) {
     entry.offset_low = handler & 0xffff;
     entry.offset_mid = (handler >> 16) & 0xffff;
     entry.offset_high = handler >> 32; 
+}
 
+idt::Handler idt::set_handler(uint8_t vector, Handler handler) {
+    Handler old{handlers[vector]};
+    handlers[vector] = handler;
+    return old;
+}
+
+extern "C" InterruptFrame* interrupt_dispatch(InterruptFrame* frame) {
+    idt::Handler handler{handlers[frame->vector]};
+    if (!handler) {
+        panic("unhandled interrupt %lu at %lx", frame->vector, frame->rip);
+    }
+    handler(frame);
+    return frame;
 }
 
 void idt::init() {
-    set_gate(0, reinterpret_cast<uint64_t>(&divide_error));
-    set_gate(3, reinterpret_cast<uint64_t>(&breakpoint));
-    set_gate(8, reinterpret_cast<uint64_t>(&double_fault), gdt::DOUBLE_FAULT_IST);
-    set_gate(6, reinterpret_cast<uint64_t>(&invalid_opcode));
-    set_gate(13, reinterpret_cast<uint64_t>(&general_protection));
-    set_gate(14, reinterpret_cast<uint64_t>(&page_fault));
+    set_handler(0,divide_error);
+    set_handler(3,breakpoint);
+    set_handler(8,double_fault);
+    set_handler(6,invalid_opcode);
+    set_handler(13,general_protection);
+    set_handler(14,page_fault);
+
+    for (int vector{}; vector < 48; ++vector) {
+        set_gate(vector, isr_stub_table[vector]);
+    }
+    set_gate(8, isr_stub_table[8], gdt::DOUBLE_FAULT_IST);
 
     Idtr idtr{sizeof(table) - 1, reinterpret_cast<uint64_t>(&table)};
     asm volatile("lidt %0" : : "m"(idtr));
