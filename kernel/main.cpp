@@ -89,6 +89,32 @@ namespace {
 
     void count_a() { count("A"); }
     void count_b() { count("B"); }
+
+    constexpr uint64_t SHARED_ADDRESS{0x400000};
+
+    // A new address space where SHARED_ADDRESS holds value.
+    uint64_t space_with_value(uint64_t hhdm, uint64_t value) {
+        uint64_t pml4{paging::new_address_space()};
+        uint64_t phys{frames::alloc()};
+        *reinterpret_cast<uint64_t*>(phys + hhdm) = value;   // write it through the HHDM
+        paging::map_page(pml4, SHARED_ADDRESS, phys, paging::WRITABLE | paging::NX);
+        return pml4;
+    }
+
+    // Once a second, print the value at SHARED_ADDRESS.
+    void show(const char* name) {
+        uint64_t next{timer::ticks() + timer::HZ};
+        while (true) {
+            if (timer::ticks() >= next) {
+                next += timer::HZ;
+                uint64_t value{*reinterpret_cast<volatile uint64_t*>(SHARED_ADDRESS)};
+                kprintf("%s sees %lu at %lx\n", name, value, SHARED_ADDRESS);
+            }
+        }
+    }
+
+    void show_a() { show("A"); }
+    void show_b() { show("B"); }
 }
 
 extern "C" void kmain() {
@@ -121,9 +147,10 @@ extern "C" void kmain() {
     tests::heap();
     tests::interrupts();
     tests::threads();
+    tests::thread_address_spaces(hhdm);
 
-    threads::create(count_a);   // thread A
-    threads::create(count_b);   // thread B
+    threads::create(show_a, space_with_value(hhdm, 111));   // thread A
+    threads::create(show_b, space_with_value(hhdm, 222));   // thread B
 
     sti();
 

@@ -419,3 +419,69 @@ void tests::threads() {
         check_eq(what, local < top && local >= top - 16 * 1024, 1);
     }
 }
+
+namespace {
+    // Each test thread records what it sees, once, then waits out its turns.
+    struct Viewer {
+        volatile uint64_t cr3;     // the page tables it ran with
+        volatile uint64_t value;   // what it read at VIEW_ADDRESS
+        volatile bool done;
+    };
+    Viewer viewers[3];
+    constexpr uint64_t VIEW_ADDRESS{0x600000};
+
+    void view(Viewer& v, bool read) {
+        v.cr3 = paging::current();
+        if (read) v.value = *reinterpret_cast<volatile uint64_t*>(VIEW_ADDRESS);
+        v.done = true;
+        while (true) asm volatile("hlt");
+    }
+
+    void viewer_default() { view(viewers[0], false); }
+    void viewer_c() { view(viewers[1], true); }
+    void viewer_d() { view(viewers[2], true); }
+
+    // A new address space with one page at VIEW_ADDRESS holding value.
+    uint64_t space_holding(uint64_t hhdm, uint64_t value) {
+        uint64_t pml4{paging::new_address_space()};
+        uint64_t phys{frames::alloc()};
+        *at(phys + hhdm) = value;
+        paging::map_page(pml4, VIEW_ADDRESS, phys, paging::WRITABLE | paging::NX);
+        return pml4;
+    }
+}
+
+void tests::thread_address_spaces(uint64_t hhdm) {
+    kprintf("--- lesson 28: an address space per thread ---\n");
+    uint64_t mine{paging::current()};
+    uint64_t space_c{space_holding(hhdm, 0xc0c0)};
+    uint64_t space_d{space_holding(hhdm, 0xd0d0)};
+
+    ::threads::create(viewer_default);
+    ::threads::create(viewer_c, space_c);
+    ::threads::create(viewer_d, space_d);
+    uint64_t start{timer::ticks()};
+    sti();
+    while (!(viewers[0].done && viewers[1].done && viewers[2].done) &&
+           timer::ticks() < start + 100) {
+        asm volatile("hlt");
+    }
+    cli();
+
+    // 1. Without a pml4 argument, a thread uses the creator's page tables.
+    check_eq("1. default: runs on the main thread's page tables", viewers[0].cr3, mine);
+
+    // 2. Each thread runs on the page tables it was given...
+    check_eq("2. thread C's CR3", viewers[1].cr3, space_c);
+    check_eq("2. thread D's CR3", viewers[2].cr3, space_d);
+
+    // 3. ...so the same address holds different values.
+    check_eq("3. thread C reads 0x600000", viewers[1].value, 0xc0c0);
+    check_eq("3. thread D reads 0x600000", viewers[2].value, 0xd0d0);
+
+    // 4. The main thread came back on its own page tables, where nothing is
+    //    mapped at that address.
+    check_eq("4. main thread's CR3 after switching", paging::current(), mine);
+    check_eq("4. 0x600000 in the main thread's tables",
+             paging::translate(mine, VIEW_ADDRESS), paging::NOT_MAPPED);
+}
