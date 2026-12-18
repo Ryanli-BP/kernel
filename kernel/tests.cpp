@@ -6,6 +6,7 @@
 #include "idt.h"
 #include "timer.h"
 #include "cpu.h"
+#include "threads.h"
 
 extern "C" void kmain();
 
@@ -323,4 +324,98 @@ void tests::interrupts() {
     while (timer::ticks() < start + 3) asm volatile("hlt");
     cli();
     check_eq("5. timer ticked 3 times", timer::ticks() >= start + 3, 1);
+}
+
+namespace {
+    // Each test thread fills rbx and r12-r15 with its own value, spins long
+    // enough to be switched out, and checks the registers still hold it.
+    struct Worker {
+        volatile uint64_t rounds;   // how many times it checked
+        volatile uint64_t bad;      // how often a register or local had changed
+        volatile uint64_t local;    // address of one of its local variables
+        uint64_t top;               // where its stack should start: right above its first frame
+    };
+    Worker workers[2];
+    volatile bool workers_stop;
+
+    void work(Worker& w, uint64_t value) {
+        uint64_t local{value};
+        w.local = addr(&local);
+        while (!workers_stop) {
+            uint64_t wrong{};
+            asm volatile("mov %1, %%rbx\n mov %1, %%r12\n mov %1, %%r13\n mov %1, %%r14\n mov %1, %%r15\n"
+                         "mov $200000, %%ecx\n"
+                         "1: dec %%ecx\n jnz 1b\n"
+                         "xor %1, %%rbx\n xor %1, %%r12\n xor %1, %%r13\n xor %1, %%r14\n xor %1, %%r15\n"
+                         "or %%rbx, %0\n or %%r12, %0\n or %%r13, %0\n or %%r14, %0\n or %%r15, %0\n"
+                         : "+a"(wrong) : "d"(value)
+                         : "rbx", "rcx", "r12", "r13", "r14", "r15", "cc");
+            if (wrong || local != value) w.bad = w.bad + 1;
+            w.rounds = w.rounds + 1;
+        }
+        // A thread's function can't return yet, so a finished test thread
+        // just waits out its turns.
+        while (true) asm volatile("hlt");
+    }
+
+    void worker_a() { work(workers[0], 0xaaaaaaaaaaaaaaaa); }
+    void worker_b() { work(workers[1], 0xbbbbbbbbbbbbbbbb); }
+
+    // Create a thread, then peek at the frame create wrote for it. The new
+    // thread goes right after the main thread, so one switch returns its
+    // frame. Then keep switching (each thread keeps its frame) until the
+    // circle is back at the main thread.
+    InterruptFrame* create_and_peek(void (*entry)()) {
+        ::threads::create(entry);
+        InterruptFrame main_frame;
+        InterruptFrame* first{::threads::switch_to_next(&main_frame)};
+        InterruptFrame* f{first};
+        while (f != &main_frame) f = ::threads::switch_to_next(f);
+        return first;
+    }
+
+    void check_first_frame(const char* name, InterruptFrame* frame, void (*entry)()) {
+        kprintf("%s's first frame:\n", name);
+        check_eq("   rip = its function", frame->rip, addr(reinterpret_cast<void*>(entry)));
+        check_eq("   rsp = right above the frame", frame->rsp, addr(frame) + sizeof(InterruptFrame));
+        check_eq("   interrupts on in rflags", frame->rflags & 0x200, 0x200);
+    }
+}
+
+void tests::threads() {
+    kprintf("--- lesson 27: threads ---\n");
+
+    // 1. With only the main thread, switch_to_next has nobody else to pick.
+    InterruptFrame fake;
+    check_eq("1. alone, switch_to_next returns the same frame",
+             addr(::threads::switch_to_next(&fake)), addr(&fake));
+
+    // 2. Two new threads run, and the main thread comes back.
+    uint64_t mine{0x1234};
+    InterruptFrame* first_a{create_and_peek(worker_a)};
+    InterruptFrame* first_b{create_and_peek(worker_b)};
+    workers[0].top = addr(first_a) + sizeof(InterruptFrame);
+    workers[1].top = addr(first_b) + sizeof(InterruptFrame);
+    check_first_frame("2. thread A", first_a, worker_a);
+    check_first_frame("2. thread B", first_b, worker_b);
+    uint64_t start{timer::ticks()};
+    sti();
+    while (timer::ticks() < start + 60) asm volatile("hlt");
+    workers_stop = true;
+    cli();
+    check_eq("2. thread A ran", workers[0].rounds > 0, 1);
+    check_eq("2. thread B ran", workers[1].rounds > 0, 1);
+    check_eq("2. main thread came back with its local variable", mine, 0x1234);
+
+    // 3. Being switched out never changed a thread's registers or locals.
+    check_eq("3. thread A registers/locals changed", workers[0].bad, 0);
+    check_eq("3. thread B registers/locals changed", workers[1].bad, 0);
+
+    // 4. Each thread's local variable is inside its own 16 KiB stack.
+    for (int i{}; i < 2; ++i) {
+        const char* what{i == 0 ? "4. thread A's local inside its own stack"
+                                : "4. thread B's local inside its own stack"};
+        uint64_t local{workers[i].local}, top{workers[i].top};
+        check_eq(what, local < top && local >= top - 16 * 1024, 1);
+    }
 }

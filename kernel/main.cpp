@@ -10,6 +10,7 @@
 #include "frames.h"
 #include "paging.h"
 #include "tests.h"
+#include "threads.h"
 
 __attribute__((used))
 volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(3);
@@ -73,6 +74,21 @@ namespace {
         }
         kprintf("Total length: %luMiB\n", total_length / (1024 * 1024));
     }
+
+    void count(const char* name) {
+        uint64_t seconds{};
+        uint64_t next{timer::ticks() + timer::HZ};
+        while (true) {
+            if (timer::ticks() >= next) {
+                ++seconds;
+                next += timer::HZ;
+                kprintf("%s: %lu\n", name, seconds);
+            }
+        }
+    }
+
+    void count_a() { count("A"); }
+    void count_b() { count("B"); }
 }
 
 extern "C" void kmain() {
@@ -104,6 +120,10 @@ extern "C" void kmain() {
     tests::address_spaces(hhdm);
     tests::heap();
     tests::interrupts();
+    tests::threads();
+
+    threads::create(count_a);   // thread A
+    threads::create(count_b);   // thread B
 
     sti();
 

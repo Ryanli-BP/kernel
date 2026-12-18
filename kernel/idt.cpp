@@ -4,6 +4,8 @@
 #include "panic.h"
 #include "gdt.h"
 #include "cpu.h"
+#include "pic.h"
+#include "threads.h"
 
 namespace {
     struct __attribute__((packed)) Idtr {
@@ -74,6 +76,10 @@ extern "C" InterruptFrame* interrupt_dispatch(InterruptFrame* frame) {
         panic("unhandled interrupt %lu at %lx", frame->vector, frame->rip);
     }
     handler(frame);
+
+    if (frame->vector == pic::VECTOR_BASE) {
+        frame = threads::switch_to_next(frame);
+    }
     return frame;
 }
 

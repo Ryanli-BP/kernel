@@ -7,4 +7,5 @@ namespace tests {
     void address_spaces(uint64_t hhdm);  // lesson 24: own PML4s, switching CR3
     void heap();                         // lesson 25: heap::alloc/free, new/delete
     void interrupts();                   // lesson 26: stubs, InterruptFrame, interrupt_dispatch
+    void threads();                      // lesson 27: create, switch_to_next
 }
