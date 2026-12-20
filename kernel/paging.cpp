@@ -60,7 +60,7 @@ namespace {
         else {
             uint64_t frame = frames::alloc();
             zero_frame(frame);
-            entry = frame | PRESENT | WRITABLE;
+            entry = frame | PRESENT | WRITABLE | USER;
         }
 
         return phys_to_virt(entry & ADDR_MASK);

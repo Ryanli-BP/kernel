@@ -115,6 +115,35 @@ namespace {
 
     void show_a() { show("A"); }
     void show_b() { show("B"); }
+
+    extern "C" const uint8_t user_count[], user_count_end[];
+
+    constexpr uint64_t USER_CODE_ADDRESS{0x400000};
+    constexpr uint64_t USER_DATA_ADDRESS{0x401000};
+    constexpr uint64_t USER_STACK_TOP{0x800000};
+
+    // A new address space holding the program from start to end: its code at
+    // 0x400000, a data page at 0x401000 (first 8 bytes 0) and a stack page
+    // just below 0x800000.
+    uint64_t load_program(uint64_t hhdm, const uint8_t* start, const uint8_t* end) {
+        uint64_t pml4{paging::new_address_space()};
+
+        uint64_t code{frames::alloc()};
+        volatile uint8_t* dest{reinterpret_cast<volatile uint8_t*>(code + hhdm)};
+        for (const uint8_t* byte{start}; byte < end; ++byte) {
+            *dest++ = *byte;
+        }
+        paging::map_page(pml4, USER_CODE_ADDRESS, code, paging::USER);
+
+        uint64_t data{frames::alloc()};
+        *reinterpret_cast<volatile uint64_t*>(data + hhdm) = 0;
+        paging::map_page(pml4, USER_DATA_ADDRESS, data, paging::USER | paging::WRITABLE | paging::NX);
+
+        uint64_t stack{frames::alloc()};
+        paging::map_page(pml4, USER_STACK_TOP - frames::SIZE, stack, paging::USER | paging::WRITABLE | paging::NX);
+
+        return pml4;
+    }
 }
 
 extern "C" void kmain() {
@@ -148,13 +177,21 @@ extern "C" void kmain() {
     tests::interrupts();
     tests::threads();
     tests::thread_address_spaces(hhdm);
+    tests::user_mode(hhdm);
 
-    threads::create(show_a, space_with_value(hhdm, 111));   // thread A
-    threads::create(show_b, space_with_value(hhdm, 222));   // thread B
+    uint64_t counter_space{load_program(hhdm, user_count, user_count_end)};
+    threads::create_user(USER_CODE_ADDRESS, USER_STACK_TOP, counter_space);
+    volatile uint64_t* counter{reinterpret_cast<volatile uint64_t*>(
+        paging::translate(counter_space, USER_DATA_ADDRESS) + hhdm)};
 
     sti();
 
+    uint64_t next{timer::ticks() + timer::HZ};
     while (true) {
         asm volatile("hlt");
+        if (timer::ticks() >= next) {
+            next += timer::HZ;
+            kprintf("the user program has counted to %lu\n", *counter);
+        }
     }
 }

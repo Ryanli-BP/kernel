@@ -9,4 +9,5 @@ namespace tests {
     void interrupts();                   // lesson 26: stubs, InterruptFrame, interrupt_dispatch
     void threads();                      // lesson 27: create, switch_to_next
     void thread_address_spaces(uint64_t hhdm);  // lesson 28: a PML4 table per thread
+    void user_mode(uint64_t hhdm);              // lesson 29: threads in ring 3
 }

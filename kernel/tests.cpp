@@ -7,6 +7,7 @@
 #include "timer.h"
 #include "cpu.h"
 #include "threads.h"
+#include "gdt.h"
 
 extern "C" void kmain();
 
@@ -484,4 +485,86 @@ void tests::thread_address_spaces(uint64_t hhdm) {
     check_eq("4. main thread's CR3 after switching", paging::current(), mine);
     check_eq("4. 0x600000 in the main thread's tables",
              paging::translate(mine, VIEW_ADDRESS), paging::NOT_MAPPED);
+}
+
+namespace {
+    extern "C" const uint8_t user_count[], user_count_end[];
+
+    constexpr uint64_t U_CODE{0x400000}, U_DATA{0x401000}, U_STACK_TOP{0x800000};
+
+    // The tests' own loader (main.cpp's load_program is private to main.cpp):
+    // code page, data page with its first 8 bytes 0, stack page.
+    uint64_t load_test_program(uint64_t hhdm, const uint8_t* start, const uint8_t* end) {
+        uint64_t pml4{paging::new_address_space()};
+        uint64_t code{frames::alloc()};
+        volatile uint8_t* dest{reinterpret_cast<volatile uint8_t*>(code + hhdm)};
+        for (const uint8_t* p{start}; p < end; ++p) *dest++ = *p;
+        paging::map_page(pml4, U_CODE, code, paging::USER);
+        uint64_t data{frames::alloc()};
+        *at(data + hhdm) = 0;
+        paging::map_page(pml4, U_DATA, data, paging::USER | paging::WRITABLE | paging::NX);
+        paging::map_page(pml4, U_STACK_TOP - frames::SIZE, frames::alloc(),
+                         paging::USER | paging::WRITABLE | paging::NX);
+        return pml4;
+    }
+
+    // Creates a user thread and returns its first frame, by switching to it
+    // and on around the list until the main thread is current again.
+    InterruptFrame* create_user_and_peek(uint64_t pml4) {
+        ::threads::create_user(U_CODE, U_STACK_TOP, pml4);
+        InterruptFrame main_frame;
+        InterruptFrame* first{::threads::switch_to_next(&main_frame)};
+        InterruptFrame* f{first};
+        while (f != &main_frame) f = ::threads::switch_to_next(f);
+        return first;
+    }
+
+    // Wraps the timer handler and records the first frame that came from ring 3.
+    idt::Handler real_timer;
+    volatile uint64_t ring3_frame, ring3_cs, ring3_ss, ring3_rsp;
+    void watch_timer(InterruptFrame* frame) {
+        if ((frame->cs & 3) == 3 && !ring3_frame) {
+            ring3_frame = addr(frame);
+            ring3_cs = frame->cs;
+            ring3_ss = frame->ss;
+            ring3_rsp = frame->rsp;
+        }
+        real_timer(frame);
+    }
+}
+
+void tests::user_mode(uint64_t hhdm) {
+    kprintf("--- lesson 29: user mode ---\n");
+
+    // 1. The PML4, PDPT and PD entries above a user page have USER.
+    uint64_t space{load_test_program(hhdm, user_count, user_count_end)};
+    uint64_t* pml4{reinterpret_cast<uint64_t*>(space + hhdm)};
+    uint64_t* pdpt{reinterpret_cast<uint64_t*>((pml4[0] & 0x000ffffffffff000) + hhdm)};
+    uint64_t* pd{reinterpret_cast<uint64_t*>((pdpt[0] & 0x000ffffffffff000) + hhdm)};
+    check_eq("1. PML4 entry above 0x400000 has USER", pml4[0] & paging::USER, paging::USER);
+    check_eq("1. PDPT entry above 0x400000 has USER", pdpt[0] & paging::USER, paging::USER);
+    check_eq("1. PD entry above 0x400000 has USER", pd[2] & paging::USER, paging::USER);
+
+    // 2. A user thread's first frame is for ring 3, and the program runs.
+    InterruptFrame* first{create_user_and_peek(space)};
+    check_eq("2. first frame: cs = USER_CODE", first->cs, gdt::USER_CODE);
+    check_eq("2. first frame: ss = USER_DATA", first->ss, gdt::USER_DATA);
+
+    real_timer = idt::set_handler(32, watch_timer);
+    uint64_t start{timer::ticks()};
+    sti();
+    while (timer::ticks() < start + 30) asm volatile("hlt");
+    cli();
+    idt::set_handler(32, real_timer);
+    uint64_t count{*at(paging::translate(space, U_DATA) + hhdm)};
+    check_eq("2. the user program counted", count > 0, 1);
+
+    // 3. Interrupted in ring 3: the CPU switched to the thread's kernel stack
+    //    (tss.rsp[0] = its stack_top), so the frame lands just below stack_top,
+    //    which is where its first frame was. The saved rsp is on its user stack.
+    check_eq("3. interrupted frame: cs = USER_CODE", ring3_cs, gdt::USER_CODE);
+    check_eq("3. interrupted frame: ss = USER_DATA", ring3_ss, gdt::USER_DATA);
+    check_eq("3. frame just below the thread's stack_top", ring3_frame, addr(first));
+    check_eq("3. saved rsp is on the user stack",
+             ring3_rsp <= U_STACK_TOP && ring3_rsp > U_STACK_TOP - frames::SIZE, 1);
 }

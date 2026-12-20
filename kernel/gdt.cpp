@@ -22,7 +22,7 @@ namespace {
     Tss tss;
     alignas(16) uint8_t double_fault_stack[16384];
 
-    uint64_t table[5]{
+    uint64_t table[7]{
         0,                    // entry 0: must be zero
         0x00209b0000000000,   // entry 1 (selector 0x08): kernel code
         0x0000930000000000,   // entry 2 (selector 0x10): kernel data
@@ -42,6 +42,8 @@ void gdt::init() {
             | (0x89ull << 40)
             | (((base >> 24) & 0xff) << 56);
     table[4] = base >> 32;
+    table[5] = 0x0000f30000000000;
+    table[6] = 0x0020fb0000000000;
 
     Gdtr gdtr{sizeof(table) - 1, reinterpret_cast<uint64_t>(&table)};
     asm volatile("lgdt %0" : : "m"(gdtr));
@@ -62,4 +64,8 @@ void gdt::init() {
         : "i"(static_cast<uint64_t>(KERNEL_CODE)), "r"(static_cast<uint64_t>(KERNEL_DATA))
         : "rax", "memory");
 
+}
+
+void gdt::set_kernel_stack(uint64_t top) {
+    tss.rsp[0] = top;
 }

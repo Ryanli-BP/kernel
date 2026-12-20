@@ -46,10 +46,11 @@ namespace {
     }
     void page_fault(InterruptFrame* frame) {
         uint64_t address{read_cr2()};
+        const char* mode{frame->error_code & 0x4 ? "user" : "kernel"};   // bit 2
         const char* write{frame->error_code & 0x2 ? "write" : "read"};   // bit 1
         const char* present{frame->error_code & 0x1 ? "not allowed" : "page not present"};  // bit 0
 
-        panic("page fault at %lx: %s of %lx, %s", frame->rip, write, address, present);
+        panic("page fault in %s mode at %lx: %s of %lx, %s", mode, frame->rip, write, address, present);
     }
 }
 
