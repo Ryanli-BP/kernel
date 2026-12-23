@@ -15,6 +15,7 @@
 #include "threads.h"
 #include "percpu.h"
 #include "syscall.h"
+#include "process.h"
 
 __attribute__((used))
 volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(3);
@@ -179,13 +180,15 @@ extern "C" void kmain() {
 
     paging::init(hhdm);
     paging::prepare_kernel_half();
+    process::init();
+    threads::init();
 
 #ifdef KERNEL_TESTS
     tests::run_all(hhdm);
 #endif
 
     uint64_t counter_space{load_program(hhdm, user_hello, user_hello_end)};
-    threads::create_user(USER_CODE_ADDRESS, USER_STACK_TOP, counter_space);
+    threads::create_user(USER_CODE_ADDRESS, USER_STACK_TOP, process::create(counter_space));
     volatile uint64_t* counter{reinterpret_cast<volatile uint64_t*>(
         paging::translate(counter_space, USER_DATA_ADDRESS) + hhdm)};
 

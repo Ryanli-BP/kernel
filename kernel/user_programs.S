@@ -80,3 +80,28 @@ user_syscall_test:
 1:  .ascii "hi from test\n"
 2:
 user_syscall_test_end:
+
+# Tests processes and getpid (syscall 39). Two entry points in one code page so
+# two threads in the same process can each record their PID without colliding.
+.global user_getpid, user_getpid_2, user_getpid_end
+user_getpid:
+    mov $39, %rax
+    syscall
+    mov %rax, 0x401000
+    movq $1, 0x401008
+    mov $60, %rax
+    mov $0, %rdi
+    syscall
+1:  jmp 1b
+
+user_getpid_2:
+    mov $39, %rax
+    syscall
+    mov %rax, 0x401010
+    movq $1, 0x401018
+    mov $60, %rax
+    mov $0, %rdi
+    syscall
+2:  jmp 2b
+user_getpid_end:
+

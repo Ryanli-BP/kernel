@@ -9,6 +9,7 @@ syscall_entry:
     mov %rsp, %gs:8         # per-CPU user_rsp = the user thread's rsp
     mov %gs:0, %rsp         # rsp = per-CPU kernel_stack = this thread's stack_top
     pushq %gs:8             # user thread's rsp, copied out of the per-CPU struct
+    swapgs                  # restore gs immediately (while IF = 0) so it never gets out of sync
     pushq %rcx              # return address (the syscall instruction put it in rcx)
     pushq %r11              # user rflags (the syscall instruction put them in r11)
     pushq %rax              # syscall number; the handler will overwrite this with the result
@@ -45,5 +46,4 @@ syscall_entry:
     popq %rcx
     cli
     popq %rsp
-    swapgs
     sysretq

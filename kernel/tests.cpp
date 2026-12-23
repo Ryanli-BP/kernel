@@ -7,6 +7,7 @@
 #include "timer.h"
 #include "cpu.h"
 #include "threads.h"
+#include "process.h"
 #include "gdt.h"
 #include "io.h"
 
@@ -133,6 +134,7 @@ void tests::address_spaces(uint64_t hhdm) {
     check_eq("5. read 0x400000 in b", *at(LOW), 0xBBBB);
     paging::switch_to(a);
     check_eq("5. read 0x400000 back in a", *at(LOW), 0xAAAA);
+    paging::switch_to(limine);
 }
 
 
@@ -464,8 +466,8 @@ void tests::thread_address_spaces(uint64_t hhdm) {
     uint64_t space_d{space_holding(hhdm, 0xd0d0)};
 
     ::threads::create(viewer_default);
-    ::threads::create(viewer_c, space_c);
-    ::threads::create(viewer_d, space_d);
+    ::threads::create(viewer_c, process::create(space_c));
+    ::threads::create(viewer_d, process::create(space_d));
     uint64_t start{timer::ticks()};
     sti();
     while (!(viewers[0].done && viewers[1].done && viewers[2].done) &&
@@ -495,6 +497,7 @@ void tests::thread_address_spaces(uint64_t hhdm) {
 namespace {
     extern "C" const uint8_t user_count[], user_count_end[];
     extern "C" const uint8_t user_syscall_test[], user_syscall_test_end[];
+    extern "C" const uint8_t user_getpid[], user_getpid_2[], user_getpid_end[];
 
     constexpr uint64_t U_CODE{0x400000}, U_DATA{0x401000}, U_STACK_TOP{0x800000};
 
@@ -517,7 +520,7 @@ namespace {
     // Creates a user thread and returns its first frame, by switching to it
     // and on around the list until the main thread is current again.
     InterruptFrame* create_user_and_peek(uint64_t pml4) {
-        ::threads::create_user(U_CODE, U_STACK_TOP, pml4);
+        ::threads::create_user(U_CODE, U_STACK_TOP, process::create(pml4));
         InterruptFrame main_frame;
         InterruptFrame* first{::threads::switch_to_next(&main_frame)};
         InterruptFrame* f{first};
@@ -582,7 +585,7 @@ void tests::syscalls(uint64_t hhdm) {
         paging::translate(space, U_DATA) + hhdm)};
     for (int i{}; i < 7; ++i) results[i] = 0;
 
-    ::threads::create_user(U_CODE, U_STACK_TOP, space);
+    ::threads::create_user(U_CODE, U_STACK_TOP, process::create(space));
     uint64_t start{timer::ticks()};
     sti();
     while (!results[6] && timer::ticks() < start + 100) asm volatile("hlt");
@@ -600,6 +603,46 @@ void tests::syscalls(uint64_t hhdm) {
     check_eq("6. exit never returned", results[6] == 1 && results[5] == 0, 1);
 }
 
+void tests::processes(uint64_t hhdm) {
+    kprintf("--- step 2: processes & getpid ---\n");
+    check_eq("1. kernel process has pid 0", process::kernel()->pid, 0);
+    check_eq("1. main thread belongs to kernel process",
+             addr(::threads::current_process()), addr(process::kernel()));
+
+    uint64_t space_a{load_test_program(hhdm, user_getpid, user_getpid_end)};
+    // Second stack page for a second thread inside process A.
+    paging::map_page(space_a, U_STACK_TOP - 2 * frames::SIZE, frames::alloc(),
+                     paging::USER | paging::WRITABLE | paging::NX);
+    uint64_t space_b{load_test_program(hhdm, user_getpid, user_getpid_end)};
+
+    volatile uint64_t* data_a{reinterpret_cast<volatile uint64_t*>(
+        paging::translate(space_a, U_DATA) + hhdm)};
+    volatile uint64_t* data_b{reinterpret_cast<volatile uint64_t*>(
+        paging::translate(space_b, U_DATA) + hhdm)};
+    for (int i{}; i < 4; ++i) data_a[i] = 0;
+    for (int i{}; i < 2; ++i) data_b[i] = 0;
+
+    Process* proc_a{process::create(space_a)};
+    Process* proc_b{process::create(space_b)};
+    check_eq("2. distinct sequential PIDs", proc_b->pid, proc_a->pid + 1);
+
+    uint64_t entry2{U_CODE + static_cast<uint64_t>(user_getpid_2 - user_getpid)};
+    ::threads::create_user(U_CODE, U_STACK_TOP, proc_a);
+    ::threads::create_user(entry2, U_STACK_TOP - frames::SIZE, proc_a);
+    ::threads::create_user(U_CODE, U_STACK_TOP, proc_b);
+
+    uint64_t start{timer::ticks()};
+    sti();
+    while (!(data_a[1] && data_a[3] && data_b[1]) && timer::ticks() < start + 100) {
+        asm volatile("hlt");
+    }
+    cli();
+
+    check_eq("3. proc A thread 1 getpid", data_a[0], proc_a->pid);
+    check_eq("4. proc A thread 2 shares same pid", data_a[2], proc_a->pid);
+    check_eq("5. proc B thread getpid", data_b[0], proc_b->pid);
+}
+
 [[noreturn]] void tests::run_all(uint64_t hhdm) {
     passed = 0;
     failed = 0;
@@ -611,6 +654,7 @@ void tests::syscalls(uint64_t hhdm) {
     thread_address_spaces(hhdm);
     user_mode(hhdm);
     syscalls(hhdm);
+    processes(hhdm);
     kprintf("\n=== tests: %lu passed, %lu failed ===\n", passed, failed);
     outb(0xf4, failed == 0 ? 0x10 : 0x11);   // QEMU isa-debug-exit: 0x10 -> status 33 (pass)
     halt();

@@ -11,5 +11,6 @@ namespace tests {
     void thread_address_spaces(uint64_t hhdm);  // lesson 28: a PML4 table per thread
     void user_mode(uint64_t hhdm);              // lesson 29: threads in ring 3
     void syscalls(uint64_t hhdm);               // lesson 30: write and exit syscalls
+    void processes(uint64_t hhdm);              // step 2: Process, Thread->proc, getpid
     [[noreturn]] void run_all(uint64_t hhdm);   // run all tests and exit QEMU (make test)
 }

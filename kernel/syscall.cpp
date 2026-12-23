@@ -13,6 +13,10 @@ namespace {
     constexpr uint32_t SFMASK{0xC0000084};
 
     constexpr uint64_t USER_END{0x800000000000};
+
+    constexpr uint64_t SYS_WRITE{1};
+    constexpr uint64_t SYS_GETPID{39};
+    constexpr uint64_t SYS_EXIT{60};
     constexpr uint64_t ERROR{static_cast<uint64_t>(-1)};
 
     uint64_t sys_write(uint64_t text_addr, uint64_t len) {
@@ -38,10 +42,13 @@ void syscall::init() {
 
 extern "C" void syscall_handler(SyscallFrame* frame) {
     switch(frame->rax) {
-        case 1:
+        case SYS_WRITE:
             frame->rax = sys_write(frame->rdi, frame->rsi);
             break;
-        case 60:
+        case SYS_GETPID:
+            frame->rax = threads::current_process()->pid;
+            break;
+        case SYS_EXIT:
             threads::exit(frame->rdi);
             break;
         default:
