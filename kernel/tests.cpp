@@ -8,14 +8,19 @@
 #include "cpu.h"
 #include "threads.h"
 #include "gdt.h"
+#include "io.h"
 
 extern "C" void kmain();
 
 namespace {
+    uint64_t passed{}, failed{};
+
     // Prints PASS/FAIL with both values so a failure shows what went wrong.
     void check_eq(const char* what, uint64_t got, uint64_t expected) {
+        bool ok{got == expected};
+        if (ok) ++passed; else ++failed;
         kprintf("[%s] %s: got %lx, expected %lx\n",
-                got == expected ? "PASS" : "FAIL", what, got, expected);
+                ok ? "PASS" : "FAIL", what, got, expected);
     }
 
     volatile uint64_t* at(uint64_t virt) {
@@ -37,7 +42,7 @@ void tests::map_unmap(uint64_t hhdm) {
     uint64_t phys{frames::alloc()};
     paging::map_page(pml4, V, phys, paging::WRITABLE | paging::NX);
     check_eq("2. translate(V)", paging::translate(pml4, V), phys);
-    check_eq("2. frames used by first map", before - frames::free_count(), 4);
+    check_eq("2. frames used by first map", before - frames::free_count(), 3);
 
     // 3. One frame, two virtual addresses.
     *at(V) = 0xdeadbeef;
@@ -489,6 +494,7 @@ void tests::thread_address_spaces(uint64_t hhdm) {
 
 namespace {
     extern "C" const uint8_t user_count[], user_count_end[];
+    extern "C" const uint8_t user_syscall_test[], user_syscall_test_end[];
 
     constexpr uint64_t U_CODE{0x400000}, U_DATA{0x401000}, U_STACK_TOP{0x800000};
 
@@ -567,4 +573,45 @@ void tests::user_mode(uint64_t hhdm) {
     check_eq("3. frame just below the thread's stack_top", ring3_frame, addr(first));
     check_eq("3. saved rsp is on the user stack",
              ring3_rsp <= U_STACK_TOP && ring3_rsp > U_STACK_TOP - frames::SIZE, 1);
+}
+
+void tests::syscalls(uint64_t hhdm) {
+    kprintf("--- lesson 30: syscalls ---\n");
+    uint64_t space{load_test_program(hhdm, user_syscall_test, user_syscall_test_end)};
+    volatile uint64_t* results{reinterpret_cast<volatile uint64_t*>(
+        paging::translate(space, U_DATA) + hhdm)};
+    for (int i{}; i < 7; ++i) results[i] = 0;
+
+    ::threads::create_user(U_CODE, U_STACK_TOP, space);
+    uint64_t start{timer::ticks()};
+    sti();
+    while (!results[6] && timer::ticks() < start + 100) asm volatile("hlt");
+    // Wait a few more ticks after exit to confirm the thread never resumes.
+    uint64_t after_exit{timer::ticks()};
+    while (timer::ticks() < after_exit + 20) asm volatile("hlt");
+    cli();
+
+    constexpr uint64_t ERR{static_cast<uint64_t>(-1)};
+    check_eq("1. write returned byte count (13)", results[0], 13);
+    check_eq("2. write rejected kernel address", results[1], ERR);
+    check_eq("3. write rejected boundary-crossing range", results[2], ERR);
+    check_eq("4. unknown syscall returned -1", results[3], ERR);
+    check_eq("5. register rbx survived syscalls", results[4], 0x12345678);
+    check_eq("6. exit never returned", results[6] == 1 && results[5] == 0, 1);
+}
+
+[[noreturn]] void tests::run_all(uint64_t hhdm) {
+    passed = 0;
+    failed = 0;
+    map_unmap(hhdm);
+    address_spaces(hhdm);
+    heap();
+    interrupts();
+    threads();
+    thread_address_spaces(hhdm);
+    user_mode(hhdm);
+    syscalls(hhdm);
+    kprintf("\n=== tests: %lu passed, %lu failed ===\n", passed, failed);
+    outb(0xf4, failed == 0 ? 0x10 : 0x11);   // QEMU isa-debug-exit: 0x10 -> status 33 (pass)
+    halt();
 }

@@ -9,8 +9,12 @@
 #include "cpu.h"
 #include "frames.h"
 #include "paging.h"
+#ifdef KERNEL_TESTS
 #include "tests.h"
+#endif
 #include "threads.h"
+#include "percpu.h"
+#include "syscall.h"
 
 __attribute__((used))
 volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(3);
@@ -117,6 +121,7 @@ namespace {
     void show_b() { show("B"); }
 
     extern "C" const uint8_t user_count[], user_count_end[];
+    extern "C" const uint8_t user_hello[], user_hello_end[];
 
     constexpr uint64_t USER_CODE_ADDRESS{0x400000};
     constexpr uint64_t USER_DATA_ADDRESS{0x401000};
@@ -126,21 +131,22 @@ namespace {
     // 0x400000, a data page at 0x401000 (first 8 bytes 0) and a stack page
     // just below 0x800000.
     uint64_t load_program(uint64_t hhdm, const uint8_t* start, const uint8_t* end) {
-        uint64_t pml4{paging::new_address_space()};
+        uint64_t pml4 = paging::new_address_space();
 
-        uint64_t code{frames::alloc()};
-        volatile uint8_t* dest{reinterpret_cast<volatile uint8_t*>(code + hhdm)};
-        for (const uint8_t* byte{start}; byte < end; ++byte) {
-            *dest++ = *byte;
+        uint64_t codeFrame = frames::alloc();
+        volatile uint8_t* code = reinterpret_cast<volatile uint8_t*>(codeFrame + hhdm);
+        for (int i{}; i < end - start; ++i) {
+            code[i] = start[i];
         }
-        paging::map_page(pml4, USER_CODE_ADDRESS, code, paging::USER);
+        paging::map_page(pml4, USER_CODE_ADDRESS, codeFrame, paging::USER);
 
-        uint64_t data{frames::alloc()};
-        *reinterpret_cast<volatile uint64_t*>(data + hhdm) = 0;
-        paging::map_page(pml4, USER_DATA_ADDRESS, data, paging::USER | paging::WRITABLE | paging::NX);
+        uint64_t dataFrame = frames::alloc();
+        volatile uint64_t* data = reinterpret_cast<volatile uint64_t*>(dataFrame + hhdm);
+        *data = 0;
+        paging::map_page(pml4, USER_DATA_ADDRESS, dataFrame, paging::USER | paging::NX | paging::WRITABLE);
 
-        uint64_t stack{frames::alloc()};
-        paging::map_page(pml4, USER_STACK_TOP - frames::SIZE, stack, paging::USER | paging::WRITABLE | paging::NX);
+        uint64_t stackFrame = frames::alloc();
+        paging::map_page(pml4, USER_STACK_TOP - frames::SIZE, stackFrame, paging::USER | paging::NX | paging::WRITABLE);
 
         return pml4;
     }
@@ -149,6 +155,8 @@ namespace {
 extern "C" void kmain() {
     serial::init();
     gdt::init();
+    percpu::init();
+    syscall::init();
     idt::init();
     pic::init();
     timer::init();
@@ -170,16 +178,13 @@ extern "C" void kmain() {
             frames::free_count() * frames::SIZE / (1024 * 1024));
 
     paging::init(hhdm);
+    paging::prepare_kernel_half();
 
-    tests::map_unmap(hhdm);
-    tests::address_spaces(hhdm);
-    tests::heap();
-    tests::interrupts();
-    tests::threads();
-    tests::thread_address_spaces(hhdm);
-    tests::user_mode(hhdm);
+#ifdef KERNEL_TESTS
+    tests::run_all(hhdm);
+#endif
 
-    uint64_t counter_space{load_program(hhdm, user_count, user_count_end)};
+    uint64_t counter_space{load_program(hhdm, user_hello, user_hello_end)};
     threads::create_user(USER_CODE_ADDRESS, USER_STACK_TOP, counter_space);
     volatile uint64_t* counter{reinterpret_cast<volatile uint64_t*>(
         paging::translate(counter_space, USER_DATA_ADDRESS) + hhdm)};

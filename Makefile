@@ -2,6 +2,7 @@
 #
 #   make          build build/kernel.iso
 #   make run      boot it in QEMU (BIOS); serial output + monitor in this terminal
+#   make test     build and run the kernel test suite headlessly in QEMU
 #   make run-uefi same, but with UEFI firmware
 #   make debug    boot paused, waiting for GDB (terminal 1)
 #   make gdb      connect GDB to it (terminal 2)
@@ -40,6 +41,7 @@ SRCS     := $(wildcard kernel/*.cpp)
 ASM_SRCS := $(wildcard kernel/*.S)
 OBJS     := $(patsubst kernel/%.cpp,build/%.o,$(SRCS)) \
             $(patsubst kernel/%.S,build/%.asm.o,$(ASM_SRCS))
+TEST_OBJS := $(filter-out build/main.o,$(OBJS)) build/main_test.o
 
 # A "pattern rule": one rule for all of them. % matches the name, so
 # build/serial.o is made from kernel/serial.cpp.  $< = the .cpp, $@ = the .o.
@@ -50,6 +52,10 @@ build/%.o: kernel/%.cpp Makefile
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
+build/main_test.o: kernel/main.cpp Makefile
+	mkdir -p build
+	$(CXX) $(CXXFLAGS) -DKERNEL_TESTS -MMD -MP -c $< -o $@
+
 # Assembly files. Capital .S means "run the C preprocessor first", so
 # #include/#define work in them. clang assembles them with its built-in
 # assembler (AT&T syntax, like our inline asm). The object is NAME.asm.o so
@@ -58,10 +64,13 @@ build/%.asm.o: kernel/%.S Makefile
 	mkdir -p build
 	$(CXX) --target=x86_64-unknown-none-elf -g -MMD -MP -c $< -o $@
 
--include $(OBJS:.o=.d)
+-include $(OBJS:.o=.d) build/main_test.d
 
 build/kernel.elf: $(OBJS) linker.ld
 	$(LD) $(LDFLAGS) $(OBJS) -o build/kernel.elf
+
+build/kernel_test.elf: $(TEST_OBJS) linker.ld
+	$(LD) $(LDFLAGS) $(TEST_OBJS) -o $@
 
 # --- Pack the ISO (lesson 6) ---
 
@@ -77,10 +86,28 @@ build/kernel.iso: build/kernel.elf limine.conf $(LIMINE_FILES) limine/BOOTX64.EF
 	    --protective-msdos-label \
 	    build/iso_root -o build/kernel.iso
 
+build/kernel_test.iso: build/kernel_test.elf limine.conf $(LIMINE_FILES) limine/BOOTX64.EFI
+	rm -rf build/iso_root_test
+	mkdir -p build/iso_root_test/boot/limine build/iso_root_test/EFI/BOOT
+	cp build/kernel_test.elf build/iso_root_test/boot/kernel.elf
+	cp limine.conf $(LIMINE_FILES) build/iso_root_test/boot/limine/
+	cp limine/BOOTX64.EFI build/iso_root_test/EFI/BOOT/
+	xorriso -as mkisofs \
+	    -b boot/limine/limine-bios-cd.bin -no-emul-boot -boot-load-size 4 -boot-info-table \
+	    --efi-boot boot/limine/limine-uefi-cd.bin -efi-boot-part --efi-boot-image \
+	    --protective-msdos-label \
+	    build/iso_root_test -o $@
+
 # --- Run ---
 
 run: build/kernel.iso
 	$(QEMU) -cdrom build/kernel.iso
+
+test: build/kernel_test.iso
+	@$(QEMU) -cdrom build/kernel_test.iso -display none -no-reboot \
+	    -device isa-debug-exit,iobase=0xf4,iosize=0x04; \
+	status=$$?; \
+	if [ $$status -eq 33 ]; then exit 0; else exit 1; fi
 
 run-uefi: build/kernel.iso
 	$(QEMU) -bios /usr/share/ovmf/OVMF.fd -cdrom build/kernel.iso
@@ -103,4 +130,4 @@ gdb:
 clean:
 	rm -rf build
 
-.PHONY: all run run-uefi run-log debug gdb clean
+.PHONY: all run test run-uefi run-log debug gdb clean

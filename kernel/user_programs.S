@@ -17,3 +17,66 @@ user_bad:
 user_bad_spin:
     jmp user_bad_spin                  # the test resumes the program here after the fault
 user_bad_end:
+
+
+.global user_hello, user_hello_end
+user_hello:
+    mov $1, %rax
+    lea 1f(%rip), %rdi
+    mov $(2f - 1f), %rsi
+    syscall
+    mov %rax, 0x401000
+    mov $60, %rax
+    mov $42, %rdi
+    syscall
+    incq 0x401000
+3:  jmp 3b
+1:  .ascii "hello from ring 3!\n"
+2:
+user_hello_end:
+
+# Tests syscalls for lesson 30: write (valid, kernel addr, boundary cross),
+# unknown syscall, register preservation, and exit. Writes results to 0x401000..0x401030.
+.global user_syscall_test, user_syscall_test_end
+user_syscall_test:
+    mov $0x12345678, %rbx
+
+    # 1. Valid write -> results[0] = 13
+    mov $1, %rax
+    lea 1f(%rip), %rdi
+    mov $(2f - 1f), %rsi
+    syscall
+    mov %rax, 0x401000
+
+    # 2. Kernel address write -> results[1] = -1
+    mov $1, %rax
+    movabs $0xffffffff80000000, %rdi
+    mov $8, %rsi
+    syscall
+    mov %rax, 0x401008
+
+    # 3. Boundary-crossing write -> results[2] = -1
+    mov $1, %rax
+    movabs $0x00007fffffffffff, %rdi
+    mov $2, %rsi
+    syscall
+    mov %rax, 0x401010
+
+    # 4. Unknown syscall -> results[3] = -1
+    mov $999, %rax
+    syscall
+    mov %rax, 0x401018
+
+    # 5. rbx survived all syscalls -> results[4] = 0x12345678
+    mov %rbx, 0x401020
+
+    # 6. Signal done, then exit(0); results[5] must stay 0.
+    movq $1, 0x401030
+    mov $60, %rax
+    mov $0, %rdi
+    syscall
+    movq $1, 0x401028
+3:  jmp 3b
+1:  .ascii "hi from test\n"
+2:
+user_syscall_test_end:
