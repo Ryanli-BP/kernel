@@ -7,6 +7,7 @@
 #include "percpu.h"
 #include "print.h"
 #include "process.h"
+#include "cpu.h"
 
 namespace {
     constexpr uint64_t STACK_SIZE {1024 * 16};
@@ -21,6 +22,7 @@ namespace {
 
     Thread main_thread{nullptr, &main_thread, nullptr, 0};
     Thread* current{&main_thread};
+    Thread* to_reap{nullptr};
 
     InterruptFrame* frame_at(uint64_t addr) {
         return reinterpret_cast<InterruptFrame*>(addr);
@@ -37,6 +39,7 @@ namespace {
         frame->ss = ss;
 
         Thread* newThread {new Thread{frame, current->next, proc, top}};
+        proc->thread_count++;
         current->next = newThread;
     }
 }
@@ -54,10 +57,26 @@ void threads::create_user(uint64_t rip, uint64_t rsp, Process* proc) {
 }
 
 InterruptFrame* threads::switch_to_next(InterruptFrame* frame) { //frame is the updated version of the current frame running
+    if (to_reap) { //delete process->stack, either order is fine
+        if (--to_reap->proc->thread_count == 0 && to_reap->proc != process::kernel()) {
+            process::destroy(to_reap->proc);
+        }
+        heap::free(reinterpret_cast<void*>(to_reap->stack_top - STACK_SIZE));
+        delete to_reap;
+        to_reap = nullptr;
+    }
     current->frame = frame;
-    do {
-        current = current->next;
-    } while (current->dead);
+    Thread* next{current->next};
+    if (current->dead) {
+        to_reap = current;
+
+        Thread* prev{next};
+        while (prev->next != current) {
+            prev = prev->next;
+        }
+        prev->next = current->next;
+    }
+    current = next;
     paging::switch_to(current->proc->pml4);
     gdt::set_kernel_stack(current->stack_top);
     percpu::set_kernel_stack(current->stack_top);
@@ -67,6 +86,7 @@ InterruptFrame* threads::switch_to_next(InterruptFrame* frame) { //frame is the 
 void threads::exit(uint64_t code) {
     kprintf("exited with code: %ld\n", code);
     current->dead = true;
+    sti();
     while (true) {
         asm volatile("hlt");
     }

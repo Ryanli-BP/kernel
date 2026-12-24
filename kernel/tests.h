@@ -12,5 +12,6 @@ namespace tests {
     void user_mode(uint64_t hhdm);              // lesson 29: threads in ring 3
     void syscalls(uint64_t hhdm);               // lesson 30: write and exit syscalls
     void processes(uint64_t hhdm);              // step 2: Process, Thread->proc, getpid
+    void fault_isolation(uint64_t hhdm);        // step 3: kill faulting user programs & reclaim frames
     [[noreturn]] void run_all(uint64_t hhdm);   // run all tests and exit QEMU (make test)
 }

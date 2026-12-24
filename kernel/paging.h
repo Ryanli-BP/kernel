@@ -23,4 +23,5 @@ namespace paging{
     void prepare_kernel_half();
     uint64_t new_address_space();
     void switch_to(uint64_t pml4);
+    void destroy_address_space(uint64_t pml4);
 }

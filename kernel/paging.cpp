@@ -65,6 +65,32 @@ namespace {
 
         return phys_to_virt(entry & ADDR_MASK);
     }
+
+    void free_table(uint64_t table_phys, int level) { //HUGE pages ignored for now
+        if (level == 4) {
+            for (int i{}; i < 256; ++i) {
+                uint64_t entry = phys_to_virt(table_phys)[i];
+                if (entry & PRESENT) {
+                    free_table(entry & ADDR_MASK, level - 1);
+                }
+            }
+        }
+        else {
+            for (int i{}; i < 512; ++i) {
+                uint64_t entry = phys_to_virt(table_phys)[i];
+                if (entry & PRESENT) {
+                    if (level == 1) {
+                        frames::free(entry & ADDR_MASK);
+                    }
+                    else {
+                        free_table(entry & ADDR_MASK, level - 1);
+                    }
+                }
+            }
+        }
+
+        frames::free(table_phys);
+    }
 }
 
 void paging::init(uint64_t hhdm_offset) {
@@ -194,6 +220,10 @@ uint64_t paging::new_address_space() {
     }
 
     return frame;
+}
+
+void paging::destroy_address_space(uint64_t pml4) {
+    free_table(pml4, 4);
 }
 
 void paging::switch_to(uint64_t pml4) {

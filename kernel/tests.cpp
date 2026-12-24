@@ -496,6 +496,7 @@ void tests::thread_address_spaces(uint64_t hhdm) {
 
 namespace {
     extern "C" const uint8_t user_count[], user_count_end[];
+    extern "C" const uint8_t user_bad[], user_bad_end[];
     extern "C" const uint8_t user_syscall_test[], user_syscall_test_end[];
     extern "C" const uint8_t user_getpid[], user_getpid_2[], user_getpid_end[];
 
@@ -580,27 +581,35 @@ void tests::user_mode(uint64_t hhdm) {
 
 void tests::syscalls(uint64_t hhdm) {
     kprintf("--- lesson 30: syscalls ---\n");
+    uint64_t before_load{frames::free_count()};
     uint64_t space{load_test_program(hhdm, user_syscall_test, user_syscall_test_end)};
+    uint64_t user_frames{before_load - frames::free_count()};
     volatile uint64_t* results{reinterpret_cast<volatile uint64_t*>(
         paging::translate(space, U_DATA) + hhdm)};
-    for (int i{}; i < 7; ++i) results[i] = 0;
+    for (int i{}; i < 8; ++i) results[i] = 0;
 
     ::threads::create_user(U_CODE, U_STACK_TOP, process::create(space));
+    uint64_t target_frames{frames::free_count() + user_frames};
     uint64_t start{timer::ticks()};
     sti();
     while (!results[6] && timer::ticks() < start + 100) asm volatile("hlt");
-    // Wait a few more ticks after exit to confirm the thread never resumes.
+    // Read results while the process is still alive (before exit frees U_DATA).
+    uint64_t r0{results[0]}, r1{results[1]}, r2{results[2]}, r3{results[3]}, r4{results[4]};
+    uint64_t done{results[6]};
+    results[7] = 1;   // release the thread to call exit(0)
     uint64_t after_exit{timer::ticks()};
-    while (timer::ticks() < after_exit + 20) asm volatile("hlt");
+    while (frames::free_count() != target_frames && timer::ticks() < after_exit + 50) {
+        asm volatile("hlt");
+    }
     cli();
 
     constexpr uint64_t ERR{static_cast<uint64_t>(-1)};
-    check_eq("1. write returned byte count (13)", results[0], 13);
-    check_eq("2. write rejected kernel address", results[1], ERR);
-    check_eq("3. write rejected boundary-crossing range", results[2], ERR);
-    check_eq("4. unknown syscall returned -1", results[3], ERR);
-    check_eq("5. register rbx survived syscalls", results[4], 0x12345678);
-    check_eq("6. exit never returned", results[6] == 1 && results[5] == 0, 1);
+    check_eq("1. write returned byte count (13)", r0, 13);
+    check_eq("2. write rejected kernel address", r1, ERR);
+    check_eq("3. write rejected boundary-crossing range", r2, ERR);
+    check_eq("4. unknown syscall returned -1", r3, ERR);
+    check_eq("5. register rbx survived syscalls", r4, 0x12345678);
+    check_eq("6. exit ran and all frames reclaimed", done == 1 && frames::free_count() == target_frames, 1);
 }
 
 void tests::processes(uint64_t hhdm) {
@@ -609,38 +618,70 @@ void tests::processes(uint64_t hhdm) {
     check_eq("1. main thread belongs to kernel process",
              addr(::threads::current_process()), addr(process::kernel()));
 
+    uint64_t before_load{frames::free_count()};
     uint64_t space_a{load_test_program(hhdm, user_getpid, user_getpid_end)};
     // Second stack page for a second thread inside process A.
     paging::map_page(space_a, U_STACK_TOP - 2 * frames::SIZE, frames::alloc(),
                      paging::USER | paging::WRITABLE | paging::NX);
     uint64_t space_b{load_test_program(hhdm, user_getpid, user_getpid_end)};
+    uint64_t user_frames{before_load - frames::free_count()};
 
     volatile uint64_t* data_a{reinterpret_cast<volatile uint64_t*>(
         paging::translate(space_a, U_DATA) + hhdm)};
     volatile uint64_t* data_b{reinterpret_cast<volatile uint64_t*>(
         paging::translate(space_b, U_DATA) + hhdm)};
-    for (int i{}; i < 4; ++i) data_a[i] = 0;
-    for (int i{}; i < 2; ++i) data_b[i] = 0;
+    for (int i{}; i < 5; ++i) data_a[i] = 0;
+    for (int i{}; i < 5; ++i) data_b[i] = 0;
 
     Process* proc_a{process::create(space_a)};
     Process* proc_b{process::create(space_b)};
-    check_eq("2. distinct sequential PIDs", proc_b->pid, proc_a->pid + 1);
+    uint64_t pid_a{proc_a->pid}, pid_b{proc_b->pid};
+    check_eq("2. distinct sequential PIDs", pid_b, pid_a + 1);
 
     uint64_t entry2{U_CODE + static_cast<uint64_t>(user_getpid_2 - user_getpid)};
     ::threads::create_user(U_CODE, U_STACK_TOP, proc_a);
     ::threads::create_user(entry2, U_STACK_TOP - frames::SIZE, proc_a);
     ::threads::create_user(U_CODE, U_STACK_TOP, proc_b);
+    uint64_t target_frames{frames::free_count() + user_frames};
 
     uint64_t start{timer::ticks()};
     sti();
     while (!(data_a[1] && data_a[3] && data_b[1]) && timer::ticks() < start + 100) {
         asm volatile("hlt");
     }
+    uint64_t got_a1{data_a[0]}, got_a2{data_a[2]}, got_b{data_b[0]};
+    data_a[4] = 1;   // release both threads in proc A to exit
+    data_b[4] = 1;   // release proc B to exit
+    uint64_t after_exit{timer::ticks()};
+    while (frames::free_count() != target_frames && timer::ticks() < after_exit + 50) {
+        asm volatile("hlt");
+    }
     cli();
 
-    check_eq("3. proc A thread 1 getpid", data_a[0], proc_a->pid);
-    check_eq("4. proc A thread 2 shares same pid", data_a[2], proc_a->pid);
-    check_eq("5. proc B thread getpid", data_b[0], proc_b->pid);
+    check_eq("3. proc A thread 1 getpid", got_a1, pid_a);
+    check_eq("4. proc A thread 2 shares same pid", got_a2, pid_a);
+    check_eq("5. proc B thread getpid", got_b, pid_b);
+    check_eq("6. all frames reclaimed after processes exited", frames::free_count(), target_frames);
+}
+
+void tests::fault_isolation(uint64_t hhdm) {
+    kprintf("--- step 3: fault isolation & cleanup ---\n");
+    uint64_t before_load{frames::free_count()};
+    uint64_t space{load_test_program(hhdm, user_bad, user_bad_end)};
+    uint64_t user_frames{before_load - frames::free_count()};
+    check_eq("1. load_test_program allocated frames", user_frames > 0, 1);
+
+    ::threads::create_user(U_CODE, U_STACK_TOP, process::create(space));
+    uint64_t target_frames{frames::free_count() + user_frames};
+    uint64_t start{timer::ticks()};
+    sti();
+    while (frames::free_count() != target_frames && timer::ticks() < start + 100) {
+        asm volatile("hlt");
+    }
+    cli();
+
+    check_eq("2. kernel survived user_bad page fault & reclaimed all frames",
+             frames::free_count(), target_frames);
 }
 
 [[noreturn]] void tests::run_all(uint64_t hhdm) {
@@ -655,6 +696,7 @@ void tests::processes(uint64_t hhdm) {
     user_mode(hhdm);
     syscalls(hhdm);
     processes(hhdm);
+    fault_isolation(hhdm);
     kprintf("\n=== tests: %lu passed, %lu failed ===\n", passed, failed);
     outb(0xf4, failed == 0 ? 0x10 : 0x11);   // QEMU isa-debug-exit: 0x10 -> status 33 (pass)
     halt();

@@ -70,8 +70,10 @@ user_syscall_test:
     # 5. rbx survived all syscalls -> results[4] = 0x12345678
     mov %rbx, 0x401020
 
-    # 6. Signal done, then exit(0); results[5] must stay 0.
+    # 6. Signal done, wait for test to read results (0x401038), then exit(0).
     movq $1, 0x401030
+4:  cmpq $0, 0x401038
+    je 4b
     mov $60, %rax
     mov $0, %rdi
     syscall
@@ -83,12 +85,15 @@ user_syscall_test_end:
 
 # Tests processes and getpid (syscall 39). Two entry points in one code page so
 # two threads in the same process can each record their PID without colliding.
+# Both wait for the test to set 0x401020 before calling exit(0).
 .global user_getpid, user_getpid_2, user_getpid_end
 user_getpid:
     mov $39, %rax
     syscall
     mov %rax, 0x401000
     movq $1, 0x401008
+3:  cmpq $0, 0x401020
+    je 3b
     mov $60, %rax
     mov $0, %rdi
     syscall
@@ -99,6 +104,8 @@ user_getpid_2:
     syscall
     mov %rax, 0x401010
     movq $1, 0x401018
+4:  cmpq $0, 0x401020
+    je 4b
     mov $60, %rax
     mov $0, %rdi
     syscall

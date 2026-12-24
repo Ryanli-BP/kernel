@@ -30,8 +30,15 @@ namespace {
     IdtEntry table[256];
 
     void divide_error(InterruptFrame* frame) {
-        panic("divide error at %lx", frame->rip);
+        if ((frame->cs & 3) == 3) {
+            kprintf("process id %lu divide error at %lx\n", threads::current_process()->pid, frame->rip);
+            threads::exit(128 + frame->vector);
+        }
+        else {
+            panic("divide error at %lx", frame->rip);
+        }
     }
+
     void breakpoint(InterruptFrame* frame) {
         kprintf("breakpoint at %lx\n", frame->rip);
     }
@@ -39,10 +46,23 @@ namespace {
         panic("double fault at %lx (error code %lu)", frame->rip, frame->error_code);
     }
     void invalid_opcode(InterruptFrame* frame) {
-        panic("invalid opcode at %lx", frame->rip);
+        if ((frame->cs & 3) == 3) {
+            kprintf("process id %lu invalid opcode at %lx\n", threads::current_process()->pid, frame->rip);
+            threads::exit(128 + frame->vector);
+        }
+        else {
+            panic("invalid opcode at %lx", frame->rip);
+        }
     }
     void general_protection(InterruptFrame* frame) {
-        panic("general protection fault at %lx (error code %lx)", frame->rip, frame->error_code);
+        if ((frame->cs & 3) == 3) {
+            kprintf("process id %lu general protection fault at %lx (error code %lx)\n",
+                    threads::current_process()->pid, frame->rip, frame->error_code);
+            threads::exit(128 + frame->vector);
+        }
+        else {
+            panic("general protection fault at %lx (error code %lx)", frame->rip, frame->error_code);
+        }
     }
     void page_fault(InterruptFrame* frame) {
         uint64_t address{read_cr2()};
@@ -50,7 +70,14 @@ namespace {
         const char* write{frame->error_code & 0x2 ? "write" : "read"};   // bit 1
         const char* present{frame->error_code & 0x1 ? "not allowed" : "page not present"};  // bit 0
 
-        panic("page fault in %s mode at %lx: %s of %lx, %s", mode, frame->rip, write, address, present);
+        if ((frame->cs & 3) == 3) {
+            kprintf("process id %lu page fault at %lx: %s of %lx, %s\n",
+                    threads::current_process()->pid, frame->rip, write, address, present);
+            threads::exit(128 + frame->vector);
+        }
+        else {
+            panic("page fault in %s mode at %lx: %s of %lx, %s", mode, frame->rip, write, address, present);
+        }
     }
 }
 
