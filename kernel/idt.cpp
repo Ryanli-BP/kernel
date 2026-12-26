@@ -6,6 +6,8 @@
 #include "cpu.h"
 #include "pic.h"
 #include "threads.h"
+#include "process.h"
+#include "frames.h"
 
 namespace {
     struct __attribute__((packed)) Idtr {
@@ -29,8 +31,14 @@ namespace {
     idt::Handler handlers[256];
     IdtEntry table[256];
 
+    constexpr uint64_t CPL_MASK{3};
+    constexpr uint64_t RING_USER{3};
+    constexpr uint64_t PF_PRESENT{0x1};
+    constexpr uint64_t PF_WRITE{0x2};
+    constexpr uint64_t PF_USER{0x4};
+
     void divide_error(InterruptFrame* frame) {
-        if ((frame->cs & 3) == 3) {
+        if ((frame->cs & CPL_MASK) == RING_USER) {
             kprintf("process id %lu divide error at %lx\n", threads::current_process()->pid, frame->rip);
             threads::exit(128 + frame->vector);
         }
@@ -46,7 +54,7 @@ namespace {
         panic("double fault at %lx (error code %lu)", frame->rip, frame->error_code);
     }
     void invalid_opcode(InterruptFrame* frame) {
-        if ((frame->cs & 3) == 3) {
+        if ((frame->cs & CPL_MASK) == RING_USER) {
             kprintf("process id %lu invalid opcode at %lx\n", threads::current_process()->pid, frame->rip);
             threads::exit(128 + frame->vector);
         }
@@ -55,7 +63,7 @@ namespace {
         }
     }
     void general_protection(InterruptFrame* frame) {
-        if ((frame->cs & 3) == 3) {
+        if ((frame->cs & CPL_MASK) == RING_USER) {
             kprintf("process id %lu general protection fault at %lx (error code %lx)\n",
                     threads::current_process()->pid, frame->rip, frame->error_code);
             threads::exit(128 + frame->vector);
@@ -66,18 +74,29 @@ namespace {
     }
     void page_fault(InterruptFrame* frame) {
         uint64_t address{read_cr2()};
-        const char* mode{frame->error_code & 0x4 ? "user" : "kernel"};   // bit 2
-        const char* write{frame->error_code & 0x2 ? "write" : "read"};   // bit 1
-        const char* present{frame->error_code & 0x1 ? "not allowed" : "page not present"};  // bit 0
+        const char* mode{frame->error_code & PF_USER ? "user" : "kernel"};
+        const char* write{frame->error_code & PF_WRITE ? "write" : "read"};
+        const char* present{frame->error_code & PF_PRESENT ? "not allowed" : "page not present"};
 
-        if ((frame->cs & 3) == 3) {
+        if ((frame->cs & CPL_MASK) == RING_USER) {
+            if ((frame->error_code & PF_PRESENT) == 0) {
+                Process* proc{threads::current_process()};
+                const Region* region{process::find_region(proc, address)};
+                if (region && (!(frame->error_code & PF_WRITE) || (region->flags & paging::WRITABLE))) {
+                    uint64_t virt{address & ~(frames::SIZE - 1)};
+                    uint64_t phys{frames::alloc()};
+                    paging::zero_frame(phys);
+                    paging::map_page(proc->pml4, virt, phys, region->flags);
+                    return;
+                }
+            }
+
             kprintf("process id %lu page fault at %lx: %s of %lx, %s\n",
                     threads::current_process()->pid, frame->rip, write, address, present);
             threads::exit(128 + frame->vector);
         }
-        else {
-            panic("page fault in %s mode at %lx: %s of %lx, %s", mode, frame->rip, write, address, present);
-        }
+
+        panic("page fault in %s mode at %lx: %s of %lx, %s", mode, frame->rip, write, address, present);
     }
 }
 

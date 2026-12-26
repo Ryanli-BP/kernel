@@ -499,6 +499,8 @@ namespace {
     extern "C" const uint8_t user_bad[], user_bad_end[];
     extern "C" const uint8_t user_syscall_test[], user_syscall_test_end[];
     extern "C" const uint8_t user_getpid[], user_getpid_2[], user_getpid_end[];
+    extern "C" const uint8_t user_demand_test[], user_demand_test_end[];
+    extern "C" const uint8_t user_stack_overflow[], user_stack_overflow_end[];
 
     constexpr uint64_t U_CODE{0x400000}, U_DATA{0x401000}, U_STACK_TOP{0x800000};
 
@@ -684,6 +686,68 @@ void tests::fault_isolation(uint64_t hhdm) {
              frames::free_count(), target_frames);
 }
 
+void tests::demand_paging(uint64_t hhdm) {
+    kprintf("--- step 4: demand paging & stack growth ---\n");
+    constexpr uint64_t STACK_BOTTOM{0x7f0000};
+    constexpr uint64_t DATA_REGION{0x600000};
+    constexpr uint64_t DATA_END{0x604000};
+    constexpr uint64_t RW_USER{paging::USER | paging::WRITABLE | paging::NX};
+
+    // Build an address space with ONLY code and results page (no stack mapped up front!).
+    uint64_t before_load{frames::free_count()};
+    uint64_t space{paging::new_address_space()};
+    uint64_t code{frames::alloc()};
+    volatile uint8_t* dest{reinterpret_cast<volatile uint8_t*>(code + hhdm)};
+    for (const uint8_t* p{user_demand_test}; p < user_demand_test_end; ++p) *dest++ = *p;
+    paging::map_page(space, U_CODE, code, paging::USER);
+    uint64_t data{frames::alloc()};
+    paging::zero_frame(data);
+    paging::map_page(space, U_DATA, data, RW_USER);
+    uint64_t initial_frames{before_load - frames::free_count()};
+
+    volatile uint64_t* results{reinterpret_cast<volatile uint64_t*>(data + hhdm)};
+    Process* proc{process::create(space)};
+    process::add_region(proc, STACK_BOTTOM, U_STACK_TOP, RW_USER);
+    process::add_region(proc, DATA_REGION, DATA_END, RW_USER);
+    ::threads::create_user(U_CODE, U_STACK_TOP, proc);
+    uint64_t target_frames{frames::free_count() + initial_frames};
+
+    uint64_t start{timer::ticks()};
+    sti();
+    while (!results[3] && timer::ticks() < start + 100) asm volatile("hlt");
+    uint64_t r0{results[0]}, r1{results[1]}, r2{results[2]};
+    uint64_t mapped_stack{paging::translate(space, 0x7fd000) != paging::NOT_MAPPED};
+    results[4] = 1;   // release to exit(0)
+    uint64_t after_exit{timer::ticks()};
+    while (frames::free_count() != target_frames && timer::ticks() < after_exit + 50) {
+        asm volatile("hlt");
+    }
+    cli();
+
+    check_eq("1. stack grew across 3 unmapped pages", r0, 0x2222);
+    check_eq("1. deep stack page 0x7fd000 was mapped on demand", mapped_stack, 1);
+    check_eq("2. demand-paged read returned zeroed memory", r1, 0);
+    check_eq("3. demand-paged write/read persisted", r2, 0xcafebabe);
+    check_eq("4. all initial + demand-paged frames reclaimed on exit", frames::free_count(), target_frames);
+
+    // 5. Guard page: writing below STACK_BOTTOM kills the process without panicking.
+    uint64_t before_guard{frames::free_count()};
+    uint64_t guard_space{load_test_program(hhdm, user_stack_overflow, user_stack_overflow_end)};
+    uint64_t guard_frames{before_guard - frames::free_count()};
+    Process* guard_proc{process::create(guard_space)};
+    process::add_region(guard_proc, STACK_BOTTOM, U_STACK_TOP, RW_USER);
+    ::threads::create_user(U_CODE, U_STACK_TOP, guard_proc);
+    uint64_t guard_target{frames::free_count() + guard_frames};
+
+    start = timer::ticks();
+    sti();
+    while (frames::free_count() != guard_target && timer::ticks() < start + 100) {
+        asm volatile("hlt");
+    }
+    cli();
+    check_eq("5. guard page overflow killed process & reclaimed frames", frames::free_count(), guard_target);
+}
+
 [[noreturn]] void tests::run_all(uint64_t hhdm) {
     passed = 0;
     failed = 0;
@@ -697,6 +761,7 @@ void tests::fault_isolation(uint64_t hhdm) {
     syscalls(hhdm);
     processes(hhdm);
     fault_isolation(hhdm);
+    demand_paging(hhdm);
     kprintf("\n=== tests: %lu passed, %lu failed ===\n", passed, failed);
     outb(0xf4, failed == 0 ? 0x10 : 0x11);   // QEMU isa-debug-exit: 0x10 -> status 33 (pass)
     halt();

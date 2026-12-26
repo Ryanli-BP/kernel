@@ -112,3 +112,42 @@ user_getpid_2:
 2:  jmp 2b
 user_getpid_end:
 
+# Step 4 test: touches demand-paged stack across 3 pages (none mapped up front)
+# and reads/writes a demand-paged zeroed region at 0x602000.
+.global user_demand_test, user_demand_test_end
+user_demand_test:
+    # 1. Grow stack across 3 pages: 0x7FF000, 0x7FE000, 0x7FD000
+    pushq $0x1111
+    sub $8192, %rsp
+    pushq $0x2222
+    popq %rax
+    mov %rax, 0x401000                 # results[0] = 0x2222 (deep stack page worked)
+
+    # 2. Read unmapped demand-zero region at 0x602000 -> must be 0
+    mov 0x602000, %rax
+    mov %rax, 0x401008                 # results[1] = 0 (zeroed frame)
+
+    # 3. Write & read back at 0x602000
+    mov $0xcafebabe, %eax
+    mov %rax, 0x602000
+    mov 0x602000, %rax
+    mov %rax, 0x401010                 # results[2] = 0xcafebabe
+
+    # Signal done, wait for test to read results, then exit(0)
+    movq $1, 0x401018
+1:  cmpq $0, 0x401020
+    je 1b
+    mov $60, %rax
+    mov $0, %rdi
+    syscall
+2:  jmp 2b
+user_demand_test_end:
+
+# Step 4 test: writes to guard page (0x7EFF00, just below stack region 0x7F0000).
+.global user_stack_overflow, user_stack_overflow_end
+user_stack_overflow:
+    movq $0xdead, 0x7eff00             # hits unmapped guard page -> must be killed
+1:  jmp 1b
+user_stack_overflow_end:
+
+

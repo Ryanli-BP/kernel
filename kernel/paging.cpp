@@ -23,12 +23,6 @@ namespace {
         return (virt >> (12 + 9 * (level - 1))) & 0x1ff;
     }
 
-    void zero_frame(uint64_t frame) {
-        for (uint64_t i{}; i < 512; ++i) {
-            phys_to_virt(frame)[i] = 0;
-        }
-    }
-
     // Prints one letter per flag that is set, '-' where it isn't, e.g. "P W - A D - NX".
     void print_flags(uint64_t entry) {
         kprintf("%c %c %c %c %c %c %s",
@@ -120,6 +114,12 @@ uint64_t paging::translate(uint64_t pml4, uint64_t virt) {
     }
 
     return table + (virt & OFFSET_4KIB);
+}
+
+void paging::zero_frame(uint64_t frame) {
+    for (uint64_t i{}; i < 512; ++i) {
+        phys_to_virt(frame)[i] = 0;
+    }
 }
 
 // Same walk as translate(), step for step, printing each level on the way.

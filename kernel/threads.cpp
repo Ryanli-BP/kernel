@@ -13,14 +13,14 @@ namespace {
     constexpr uint64_t STACK_SIZE {1024 * 16};
 
     struct Thread {
-        InterruptFrame* frame;   // where its registers were saved, while it's stopped
-        Thread* next;            // the thread that runs after it
-        Process* proc;
-        uint64_t stack_top;
+        InterruptFrame* frame{};   // where its registers were saved, while it's stopped
+        Thread* next{};            // the thread that runs after it
+        Process* proc{};
+        uint64_t stack_top{};
         bool dead{false};
     };
 
-    Thread main_thread{nullptr, &main_thread, nullptr, 0};
+    Thread main_thread{.next = &main_thread};
     Thread* current{&main_thread};
     Thread* to_reap{nullptr};
 
@@ -38,7 +38,7 @@ namespace {
         frame->rsp = rsp ? rsp : top;
         frame->ss = ss;
 
-        Thread* newThread {new Thread{frame, current->next, proc, top}};
+        Thread* newThread {new Thread{.frame = frame, .next = current->next, .proc = proc, .stack_top = top}};
         proc->thread_count++;
         current->next = newThread;
     }
