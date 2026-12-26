@@ -20,7 +20,12 @@ CXXFLAGS := --target=x86_64-unknown-none-elf -ffreestanding -nostdlibinc \
             -fno-exceptions -fno-rtti -fno-stack-protector \
             -mcmodel=kernel -fno-pic -mgeneral-regs-only -g
 
+USER_CXXFLAGS := --target=x86_64-unknown-none-elf -ffreestanding -nostdlibinc \
+                 -fno-exceptions -fno-rtti -fno-stack-protector \
+                 -fno-pic -mgeneral-regs-only -g
+
 LDFLAGS  := -T linker.ld -nostdlib -static
+USER_LDFLAGS := -T user/linker.ld -nostdlib -static
 
 # -serial mon:stdio: the serial port (COM1) AND the QEMU monitor share this
 # terminal (lesson 9). You see serial output by default.
@@ -72,12 +77,23 @@ build/kernel.elf: $(OBJS) linker.ld
 build/kernel_test.elf: $(TEST_OBJS) linker.ld
 	$(LD) $(LDFLAGS) $(TEST_OBJS) -o $@
 
+# --- User programs (step 5) ---
+
+USER_ELFS := build/user/hello.elf
+
+build/user/%.o: user/%.cpp user/syscall.h Makefile
+	mkdir -p build/user
+	$(CXX) $(USER_CXXFLAGS) -c $< -o $@
+
+build/user/%.elf: build/user/%.o user/linker.ld
+	$(LD) $(USER_LDFLAGS) $< -o $@
+
 # --- Pack the ISO (lesson 6) ---
 
-build/kernel.iso: build/kernel.elf limine.conf $(LIMINE_FILES) limine/BOOTX64.EFI
+build/kernel.iso: build/kernel.elf $(USER_ELFS) limine.conf $(LIMINE_FILES) limine/BOOTX64.EFI
 	rm -rf build/iso_root
 	mkdir -p build/iso_root/boot/limine build/iso_root/EFI/BOOT
-	cp build/kernel.elf build/iso_root/boot/
+	cp build/kernel.elf $(USER_ELFS) build/iso_root/boot/
 	cp limine.conf $(LIMINE_FILES) build/iso_root/boot/limine/
 	cp limine/BOOTX64.EFI build/iso_root/EFI/BOOT/
 	xorriso -as mkisofs \
@@ -86,10 +102,11 @@ build/kernel.iso: build/kernel.elf limine.conf $(LIMINE_FILES) limine/BOOTX64.EF
 	    --protective-msdos-label \
 	    build/iso_root -o build/kernel.iso
 
-build/kernel_test.iso: build/kernel_test.elf limine.conf $(LIMINE_FILES) limine/BOOTX64.EFI
+build/kernel_test.iso: build/kernel_test.elf $(USER_ELFS) limine.conf $(LIMINE_FILES) limine/BOOTX64.EFI
 	rm -rf build/iso_root_test
 	mkdir -p build/iso_root_test/boot/limine build/iso_root_test/EFI/BOOT
 	cp build/kernel_test.elf build/iso_root_test/boot/kernel.elf
+	cp $(USER_ELFS) build/iso_root_test/boot/
 	cp limine.conf $(LIMINE_FILES) build/iso_root_test/boot/limine/
 	cp limine/BOOTX64.EFI build/iso_root_test/EFI/BOOT/
 	xorriso -as mkisofs \

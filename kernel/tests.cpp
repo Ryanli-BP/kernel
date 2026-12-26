@@ -8,6 +8,7 @@
 #include "cpu.h"
 #include "threads.h"
 #include "process.h"
+#include "elf.h"
 #include "gdt.h"
 #include "io.h"
 
@@ -748,7 +749,31 @@ void tests::demand_paging(uint64_t hhdm) {
     check_eq("5. guard page overflow killed process & reclaimed frames", frames::free_count(), guard_target);
 }
 
-[[noreturn]] void tests::run_all(uint64_t hhdm) {
+void tests::elf(uint64_t hhdm, const limine_module_response* modules) {
+    kprintf("--- step 5: ELF loader ---\n");
+    const char bogus[] = "not an elf";
+    check_eq("1. invalid ELF rejected", elf::load(bogus, sizeof(bogus), hhdm).proc == nullptr, 1);
+    check_eq("2. Limine provided boot module", modules != nullptr && modules->module_count >= 1, 1);
+    if (!modules || modules->module_count == 0) return;
+
+    limine_file* mod{modules->modules[0]};
+    uint64_t before_load{frames::free_count()};
+    LoadedElf loaded{elf::load(mod->address, mod->size, hhdm)};
+    check_eq("3. hello.elf loaded", loaded.proc != nullptr, 1);
+    check_eq("3. entry point in user space", loaded.entry >= 0x400000 && loaded.entry < 0x800000, 1);
+    if (!loaded.proc) return;
+
+    ::threads::create_user(loaded.entry, loaded.stack_top, loaded.proc);
+    uint64_t start{timer::ticks()};
+    sti();
+    while (frames::free_count() != before_load && timer::ticks() < start + 100) {
+        asm volatile("hlt");
+    }
+    cli();
+    check_eq("4. hello.elf ran, exited, and reclaimed all frames", frames::free_count(), before_load);
+}
+
+[[noreturn]] void tests::run_all(uint64_t hhdm, const limine_module_response* modules) {
     passed = 0;
     failed = 0;
     map_unmap(hhdm);
@@ -762,6 +787,7 @@ void tests::demand_paging(uint64_t hhdm) {
     processes(hhdm);
     fault_isolation(hhdm);
     demand_paging(hhdm);
+    elf(hhdm, modules);
     kprintf("\n=== tests: %lu passed, %lu failed ===\n", passed, failed);
     outb(0xf4, failed == 0 ? 0x10 : 0x11);   // QEMU isa-debug-exit: 0x10 -> status 33 (pass)
     halt();

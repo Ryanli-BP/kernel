@@ -16,6 +16,7 @@
 #include "percpu.h"
 #include "syscall.h"
 #include "process.h"
+#include "elf.h"
 
 __attribute__((used))
 volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(3);
@@ -30,6 +31,12 @@ volatile limine_memmap_request memmap_request{
 __attribute__((used))
 volatile limine_hhdm_request hhdm_request{
     .id = LIMINE_HHDM_REQUEST_ID,
+    .revision = 0,
+    .response = nullptr
+};
+
+volatile limine_module_request module_request {
+    .id = LIMINE_MODULE_REQUEST_ID,
     .revision = 0,
     .response = nullptr
 };
@@ -174,6 +181,13 @@ extern "C" void kmain() {
     uint64_t hhdm{hhdm_request.response->offset};
     kprintf("HHDM offset: %lx\n", hhdm);
 
+    if (module_request.response) {
+        for (uint64_t i{}; i < module_request.response->module_count; ++i) {
+            limine_file* module = module_request.response->modules[i];
+            kprintf("path: %s, address: %lu\n", module->path, module->address);
+        }
+    }
+
     frames::init(memmap_request.response, hhdm);
     kprintf("free frames: %lu (%lu MiB)\n", frames::free_count(),
             frames::free_count() * frames::SIZE / (1024 * 1024));
@@ -184,22 +198,21 @@ extern "C" void kmain() {
     threads::init();
 
 #ifdef KERNEL_TESTS
-    tests::run_all(hhdm);
+    tests::run_all(hhdm, module_request.response);
 #endif
 
-    uint64_t counter_space{load_program(hhdm, user_hello, user_hello_end)};
-    threads::create_user(USER_CODE_ADDRESS, USER_STACK_TOP, process::create(counter_space));
-    volatile uint64_t* counter{reinterpret_cast<volatile uint64_t*>(
-        paging::translate(counter_space, USER_DATA_ADDRESS) + hhdm)};
+    if (module_request.response && module_request.response->module_count > 0) {
+        limine_file* mod{module_request.response->modules[0]};
+        LoadedElf prog{elf::load(mod->address, mod->size, hhdm)};
+        if (!prog.proc) {
+            panic("failed to load ELF module %s", mod->path);
+        }
+        threads::create_user(prog.entry, prog.stack_top, prog.proc);
+    }
 
     sti();
 
-    uint64_t next{timer::ticks() + timer::HZ};
     while (true) {
         asm volatile("hlt");
-        if (timer::ticks() >= next) {
-            next += timer::HZ;
-            kprintf("the user program has counted to %lu\n", *counter);
-        }
     }
 }

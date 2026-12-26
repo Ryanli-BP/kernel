@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "limine.h"
 
 // Checks from the lessons. Each prints [PASS]/[FAIL] lines over serial.
 namespace tests {
@@ -14,5 +15,6 @@ namespace tests {
     void processes(uint64_t hhdm);              // step 2: Process, Thread->proc, getpid
     void fault_isolation(uint64_t hhdm);        // step 3: kill faulting user programs & reclaim frames
     void demand_paging(uint64_t hhdm);          // step 4: demand-zero pages, stack growth, guard page
-    [[noreturn]] void run_all(uint64_t hhdm);   // run all tests and exit QEMU (make test)
+    void elf(uint64_t hhdm, const limine_module_response* modules);  // step 5: ELF loader
+    [[noreturn]] void run_all(uint64_t hhdm, const limine_module_response* modules);   // run all tests and exit QEMU (make test)
 }
